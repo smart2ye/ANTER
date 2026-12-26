@@ -1044,3 +1044,207 @@ def suggested_follows_from_contacts():
         'submitted': len(hashes),
     })
 
+
+
+# ---------------------------------------------------------------------------
+# Native social feed API. All endpoints below use the bearer-token guard.
+# ---------------------------------------------------------------------------
+@mobile_api_bp.route('/feed', methods=['GET'])
+@mobile_api_required
+def native_feed():
+    from app.models import Post, HiddenPost
+    from app.services.privacy import can_view_post
+    user = g.mobile_user
+    followed_ids = [row.followed_id for row in Follow.query.filter_by(follower_id=user.id).all()]
+    author_ids = list(set(followed_ids + [user.id]))
+    page = max(1, request.args.get('page', 1, type=int))
+    per_page = min(30, max(1, request.args.get('limit', 15, type=int)))
+    query = Post.query.filter(
+        Post.author_id.in_(author_ids),
+        Post.moderation_status.in_(['clean', 'approved']),
+    ).order_by(Post.created_at.desc(), Post.id.desc())
+    hidden_ids = [row.post_id for row in HiddenPost.query.filter_by(user_id=user.id).all()]
+    if hidden_ids:
+        query = query.filter(~Post.id.in_(hidden_ids))
+    rows = query.limit(per_page * page).all()
+    rows = [p for p in rows if can_view_post(user, p)]
+    rows = rows[(page - 1) * per_page: page * per_page]
+    result = []
+    for post in rows:
+        author = User.query.get(post.author_id)
+        if not author or getattr(author, 'is_deleted', False):
+            continue
+        from app.utils.media_urls import avatar_url
+        my_like = post.likes.filter_by(user_id=user.id).first()
+        result.append({
+            'id': post.id, 'publicId': post.public_id, 'content': post.content or '',
+            'createdAt': post.created_at.isoformat() + 'Z',
+            'author': {'id': author.id, 'username': author.username, 'name': author.name or author.username, 'avatar': avatar_url(author)},
+            'likeCount': post.likes.count(), 'commentCount': post.comments.count(),
+            'liked': my_like is not None, 'reaction': my_like.reaction_type if my_like else None,
+            'imageUrl': (post.image or '') if not post.image_data else f'/media/post/{post.id}',
+        })
+    return jsonify({'posts': result, 'page': page, 'hasMore': len(result) == per_page})
+
+
+@mobile_api_bp.route('/posts', methods=['POST'])
+@mobile_api_required
+def native_create_post():
+    from app.models import Post
+    from app.services.moderation import classify_post, should_hide
+    data = request.get_json(silent=True) or {}
+    content = str(data.get('content', '')).strip()
+    if not content or len(content) > 2000:
+        return _json_error('اكتب منشورًا لا يتجاوز 2000 حرف.', 400)
+    post = Post(content=content, author_id=g.mobile_user.id, visibility='public')
+    classification = classify_post(content=content)
+    if should_hide(classification):
+        post.moderation_status = 'under_review'
+        post.moderation_reason = classification.get('reason') or 'مراجعة آلية'
+    else:
+        post.moderation_status = 'clean'
+    db.session.add(post)
+    db.session.commit()
+    if post.moderation_status == 'under_review':
+        return jsonify({'message': 'تم استلام المنشور وهو قيد المراجعة.', 'pendingReview': True}), 202
+    return jsonify({'message': 'تم نشر المنشور.', 'postId': post.id}), 201
+
+
+@mobile_api_bp.route('/posts/<int:post_id>/like', methods=['POST'])
+@mobile_api_required
+def native_toggle_like(post_id):
+    from app.models import Post, Like, Notification
+    from app.services.privacy import can_view_post
+    post = Post.query.get_or_404(post_id)
+    user = g.mobile_user
+    if not can_view_post(user, post):
+        return _json_error('هذا المنشور غير متاح.', 403)
+    data = request.get_json(silent=True) or {}
+    reaction = str(data.get('reaction', 'like'))
+    if reaction not in {'like', 'love', 'haha', 'angry', 'sad'}:
+        reaction = 'like'
+    existing = Like.query.filter_by(user_id=user.id, post_id=post.id).first()
+    if existing and existing.reaction_type == reaction:
+        db.session.delete(existing)
+        liked = False
+    elif existing:
+        existing.reaction_type = reaction
+        liked = True
+    else:
+        db.session.add(Like(user_id=user.id, post_id=post.id, reaction_type=reaction))
+        liked = True
+        if post.author_id != user.id:
+            db.session.add(Notification(user_id=post.author_id, actor_id=user.id, action='like', post_id=post.id))
+    db.session.commit()
+    return jsonify({'liked': liked, 'likeCount': post.likes.count()})
+
+
+@mobile_api_bp.route('/posts/<int:post_id>/comments', methods=['GET', 'POST'])
+@mobile_api_required
+def native_post_comments(post_id):
+    from app.models import Post, Comment, Notification
+    from app.services.privacy import can_view_post
+    post = Post.query.get_or_404(post_id)
+    user = g.mobile_user
+    if not can_view_post(user, post):
+        return _json_error('هذا المنشور غير متاح.', 403)
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        content = str(data.get('content', '')).strip()
+        if not content or len(content) > 1000:
+            return _json_error('اكتب تعليقًا لا يتجاوز 1000 حرف.', 400)
+        comment = Comment(content=content, author_id=user.id, post_id=post.id)
+        db.session.add(comment)
+        if post.author_id != user.id:
+            db.session.add(Notification(user_id=post.author_id, actor_id=user.id, action='comment', post_id=post.id, comment=comment))
+        db.session.commit()
+    rows = Comment.query.filter_by(post_id=post.id, parent_id=None).order_by(Comment.created_at.asc()).limit(100).all()
+    comments = []
+    for row in rows:
+        author = User.query.get(row.author_id)
+        if author and not getattr(author, 'is_deleted', False):
+            from app.utils.media_urls import avatar_url
+            comments.append({'id': row.id, 'content': row.content, 'createdAt': row.created_at.isoformat() + 'Z',
+                'author': {'id': author.id, 'username': author.username, 'name': author.name or author.username, 'avatar': avatar_url(author)}})
+    return jsonify({'comments': comments, 'commentCount': post.comments.count()})
+
+
+@mobile_api_bp.route('/stories', methods=['GET'])
+@mobile_api_required
+def native_stories_feed():
+    from app.models import Story
+    now = datetime.utcnow()
+    ids = [row.followed_id for row in Follow.query.filter_by(follower_id=g.mobile_user.id).all()]
+    ids.append(g.mobile_user.id)
+    stories = Story.query.filter(Story.user_id.in_(ids), Story.is_active.is_(True), Story.expires_at > now).order_by(Story.created_at.desc()).all()
+    groups = {}
+    from app.utils.media_urls import avatar_url
+    for story in stories:
+        owner = story.user
+        if not owner or getattr(owner, 'is_deleted', False):
+            continue
+        entry = groups.setdefault(owner.id, {'user': {'id': owner.id, 'username': owner.username, 'name': owner.name or owner.username, 'avatar': avatar_url(owner)}, 'stories': []})
+        entry['stories'].append(story.to_dict(g.mobile_user.id))
+    return jsonify({'users': list(groups.values())})
+
+
+@mobile_api_bp.route('/stories/<int:story_id>/view', methods=['POST'])
+@mobile_api_required
+def native_view_story(story_id):
+    from app.models import Story, StoryView
+    story = Story.query.get_or_404(story_id)
+    if not story.is_active or story.expires_at <= datetime.utcnow():
+        return _json_error('هذه القصة لم تعد متاحة.', 410)
+    if story.user_id != g.mobile_user.id and not StoryView.query.filter_by(story_id=story.id, viewer_id=g.mobile_user.id).first():
+        db.session.add(StoryView(story_id=story.id, viewer_id=g.mobile_user.id))
+        db.session.commit()
+    return jsonify({'story': story.to_dict(g.mobile_user.id)})
+
+
+@mobile_api_bp.route('/stories/<int:story_id>/react', methods=['POST'])
+@mobile_api_required
+def native_react_story(story_id):
+    from app.models import Story, StoryReaction
+    story = Story.query.get_or_404(story_id)
+    if not story.is_active or story.expires_at <= datetime.utcnow():
+        return _json_error('هذه القصة لم تعد متاحة.', 410)
+    reaction = str((request.get_json(silent=True) or {}).get('reaction_type', 'like'))
+    if reaction not in {'like', 'love', 'haha', 'wow', 'sad', 'fire'}:
+        return _json_error('نوع التفاعل غير صالح.', 400)
+    existing = StoryReaction.query.filter_by(story_id=story.id, user_id=g.mobile_user.id).first()
+    if existing and existing.reaction_type == reaction:
+        db.session.delete(existing)
+    elif existing:
+        existing.reaction_type = reaction
+    else:
+        db.session.add(StoryReaction(story_id=story.id, user_id=g.mobile_user.id, reaction_type=reaction))
+    db.session.commit()
+    return jsonify({'story': story.to_dict(g.mobile_user.id)})
+
+
+@mobile_api_bp.route('/notifications', methods=['GET'])
+@mobile_api_required
+def native_notifications():
+    from app.models import Notification
+    from app.utils.media_urls import avatar_url
+    user = g.mobile_user
+    rows = Notification.query.filter_by(user_id=user.id).order_by(Notification.created_at.desc()).limit(50).all()
+    items = []
+    for row in rows:
+        actor = row.actor
+        if actor is None:
+            continue
+        items.append({'id': row.id, 'action': row.action, 'isRead': bool(row.is_read),
+            'createdAt': row.created_at.isoformat() + 'Z',
+            'actor': {'id': actor.id, 'username': actor.username, 'name': actor.name or actor.username, 'avatar': avatar_url(actor)},
+            'postId': row.post_id, 'commentId': row.comment_id})
+    return jsonify({'notifications': items, 'unreadCount': sum(1 for row in rows if not row.is_read)})
+
+
+@mobile_api_bp.route('/notifications/read', methods=['POST'])
+@mobile_api_required
+def native_mark_notifications_read():
+    from app.models import Notification
+    Notification.query.filter_by(user_id=g.mobile_user.id, is_read=False).update({'is_read': True}, synchronize_session=False)
+    db.session.commit()
+    return jsonify({'success': True})

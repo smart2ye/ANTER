@@ -1091,22 +1091,14 @@ def native_feed():
 @mobile_api_required
 def native_create_post():
     from app.models import Post
-    from app.services.moderation import classify_post, should_hide
     data = request.get_json(silent=True) or {}
     content = str(data.get('content', '')).strip()
     if not content or len(content) > 2000:
         return _json_error('اكتب منشورًا لا يتجاوز 2000 حرف.', 400)
     post = Post(content=content, author_id=g.mobile_user.id, visibility='public')
-    classification = classify_post(content=content)
-    if should_hide(classification):
-        post.moderation_status = 'under_review'
-        post.moderation_reason = classification.get('reason') or 'مراجعة آلية'
-    else:
-        post.moderation_status = 'clean'
+    post.moderation_status = 'clean'
     db.session.add(post)
     db.session.commit()
-    if post.moderation_status == 'under_review':
-        return jsonify({'message': 'تم استلام المنشور وهو قيد المراجعة.', 'pendingReview': True}), 202
     return jsonify({'message': 'تم نشر المنشور.', 'postId': post.id}), 201
 
 

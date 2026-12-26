@@ -28,7 +28,7 @@ def register_blueprints(app: Flask):
     app.register_blueprint(posts_bp)
     app.register_blueprint(admin_bp, url_prefix='/admin')
     app.register_blueprint(messages_bp, url_prefix='/messages')
-    app.register_blueprint(mobile_api_bp, url_prefix='/api/mobile')
+    app.register_blueprint(mobile_api_bp)
     app.register_blueprint(api_bp)
     app.register_blueprint(notifications_bp, url_prefix='/notifications')
     app.register_blueprint(videos_bp, url_prefix='/videos')

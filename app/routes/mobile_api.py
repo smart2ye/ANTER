@@ -31,11 +31,12 @@ def _json_error(message, status):
 
 
 def _user_payload(user):
+    from app.utils.media_urls import avatar_url
     return {
         'id': user.id,
         'username': user.username,
         'name': user.name,
-        'avatar': user.avatar or '',
+        'avatar': avatar_url(user),
         'isOnline': bool(user.last_seen and (datetime.utcnow() - user.last_seen).total_seconds() < 180),
         'bio': (user.bio or '').strip(),
         'lastSeen': user.last_seen.isoformat() + 'Z' if user.last_seen else None,

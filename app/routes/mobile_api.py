@@ -213,6 +213,12 @@ def register_mobile():
     country_code = str(data.get('countryCode', '+967')).strip()
     password = str(data.get('password', ''))
     ref_code = str(data.get('ref', '')).strip()
+    terms_accepted = data.get('termsAccepted') is True
+    if not terms_accepted:
+        return _json_error('يجب الموافقة على شروط الاستخدام وسياسة الخصوصية.', 400)
+    allowed_country_codes = {'+20', '+966', '+971', '+965', '+974', '+968', '+973', '+967', '+962', '+961', '+963', '+970', '+964', '+218', '+216', '+213', '+212', '+222', '+252', '+253', '+249', '+90', '+1', '+44', '+33', '+49', '+39', '+34', '+61', '+81', '+86', '+91'}
+    if country_code not in allowed_country_codes:
+        return _json_error('مفتاح الدولة غير مدعوم.', 400)
 
     if len(name) < 2 or len(name) > 100:
         return _json_error('الاسم يجب أن يكون بين حرفين و100 حرف.', 400)
@@ -252,7 +258,7 @@ def register_mobile():
     user = User(
         username=username, email=stored_email, name=name,
         avatar='img/default_avatar_male.webp', country_code=country_code,
-        phone=full_phone, phone_verified=False, terms_agreed=True,
+        phone=full_phone, phone_verified=False, terms_agreed=terms_accepted,
         referred_by_id=referrer.id if referrer else None,
     )
     user.set_password(password)

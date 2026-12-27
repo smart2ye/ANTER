@@ -37,7 +37,7 @@ def _user_payload(user):
         'username': user.username,
         'name': user.name,
         'avatar': avatar_url(user),
-        'isOnline': bool(user.last_seen and (datetime.utcnow() - user.last_seen).total_seconds() < 180),
+        'isOnline': bool(getattr(user, 'show_online_status', True) and user.last_seen and (datetime.utcnow() - user.last_seen).total_seconds() < 180),
         'bio': (user.bio or '').strip(),
         'lastSeen': user.last_seen.isoformat() + 'Z' if user.last_seen else None,
         'emailVerified': bool(user.email_verified),
@@ -546,8 +546,8 @@ def follow_mobile_user(username):
         return _json_error('لا يمكنك متابعة نفسك.', 400)
     if is_blocked_between(user.id, other.id):
         return _json_error('لا يمكن متابعة هذا الحساب.', 403)
-    if other.is_private:
-        return _json_error('هذا الحساب خاص. طلبات المتابعة غير متاحة في نسخة الهاتف حتى الآن.', 403)
+    if other.is_private or (other.profile_visibility or 'public') != 'public':
+        return _json_error('هذا الحساب يقيّد المتابعة. طلبات المتابعة غير متاحة في نسخة الهاتف حتى الآن.', 403)
     row = Follow.query.filter_by(follower_id=user.id, followed_id=other.id).first()
     if row is None:
         db.session.add(Follow(follower_id=user.id, followed_id=other.id))
@@ -579,6 +579,9 @@ def user_profile(username):
     other = _target_from_username(username)
     if other is None:
         return _json_error('المستخدم غير موجود.', 404)
+    from app.services.privacy import can_view_profile
+    if not can_view_profile(user, other):
+        return _json_error('هذا الملف الشخصي خاص.', 403)
 
     is_following = Follow.query.filter_by(follower_id=user.id, followed_id=other.id).first() is not None
     is_followed_by = Follow.query.filter_by(follower_id=other.id, followed_id=user.id).first() is not None

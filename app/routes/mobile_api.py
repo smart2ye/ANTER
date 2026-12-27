@@ -687,6 +687,28 @@ def update_settings():
     return jsonify({'success': True})
 
 
+@mobile_api_bp.route('/settings/email/verify/request', methods=['POST'])
+@mobile_api_required
+def request_mobile_email_verification():
+    user = g.mobile_user
+    if user.email_verified:
+        return jsonify({'success': True, 'message': 'البريد الإلكتروني مؤكّد بالفعل.'})
+    existing = Report.query.filter_by(reporter_id=user.id, reason='verification:email', status='pending').first()
+    if existing is None:
+        contact = []
+        if user.email and not user.email.endswith('@phone-only.anter.local'):
+            contact.append(f'البريد: {user.email}')
+        if user.phone:
+            contact.append(f'الجوال: {user.phone}')
+        db.session.add(Report(
+            reporter_id=user.id,
+            reason='verification:email',
+            details='طلب تأكيد الحساب من تطبيق الهاتف — ' + (' | '.join(contact) or 'لا توجد وسيلة تواصل مسجلة'),
+        ))
+        db.session.commit()
+    return jsonify({'success': True, 'message': 'تم تسجيل طلب تأكيد الحساب لدى إدارة ANTER.'})
+
+
 @mobile_api_bp.route('/blocked-users', methods=['GET'])
 @mobile_api_required
 def blocked_users():

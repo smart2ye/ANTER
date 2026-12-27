@@ -191,6 +191,105 @@ def _create_assistant_reply(user, assistant, user_message):
         return None
 
 
+@mobile_api_bp.route('/auth/register', methods=['POST'])
+def register_mobile():
+    """إنشاء حساب جديد وفق قواعد تسجيل ANTER الحالية."""
+    import re
+    from app.utils.public_ids import generate_public_id
+    from app.utils.helpers import log_user_activity
+    from app.services.anter_assistant import ensure_anter_assistant_user, follow_anter_assistant_for_user
+    from app.services.anter_user_messages import send_welcome_message
+    from app.utils.email import send_welcome_email
+
+    data = request.get_json(silent=True) or {}
+    name = str(data.get('name', '')).strip()
+    email = str(data.get('email', '')).strip().lower()
+    phone = str(data.get('phone', '')).strip()
+    country_code = str(data.get('countryCode', '+967')).strip()
+    password = str(data.get('password', ''))
+    ref_code = str(data.get('ref', '')).strip()
+
+    if len(name) < 2 or len(name) > 100:
+        return _json_error('الاسم يجب أن يكون بين حرفين و100 حرف.', 400)
+    if not email and not phone:
+        return _json_error('أدخل البريد الإلكتروني أو رقم الجوال على الأقل.', 400)
+    if email and (len(email) > 120 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email)):
+        return _json_error('البريد الإلكتروني غير صحيح.', 400)
+    if phone:
+        phone = phone.lstrip('0')
+        if not phone.isdigit() or not 6 <= len(phone) <= 15:
+            return _json_error('رقم الجوال غير صحيح.', 400)
+        if country_code == '+967' and (len(phone) != 9 or not phone.startswith('7')):
+            return _json_error('رقم الجوال اليمني يجب أن يتكون من 9 أرقام ويبدأ بالرقم 7.', 400)
+        if country_code == '+966' and (len(phone) != 9 or not phone.startswith('5')):
+            return _json_error('رقم الجوال السعودي يجب أن يتكون من 9 أرقام ويبدأ بالرقم 5.', 400)
+    if len(password) < 8 or len(password) > 256 or not re.search(r'[A-Za-z\u0600-\u06FF]', password) or not re.search(r'\d', password):
+        return _json_error('كلمة المرور يجب أن تكون 8 أحرف على الأقل وتحتوي حرفاً ورقماً.', 400)
+
+    full_phone = country_code + phone if phone else None
+    if email and User.query.filter_by(email=email).first():
+        return _json_error('البريد الإلكتروني مستخدم بالفعل.', 409)
+    if full_phone and User.query.filter_by(phone=full_phone).first():
+        return _json_error('رقم الجوال مستخدم بالفعل.', 409)
+
+    username = generate_public_id('u')
+    while User.query.filter_by(username=username).first() is not None:
+        username = generate_public_id('u')
+    stored_email = email or f'{username}@phone-only.anter.local'
+    referrer = None
+    if ref_code:
+        try:
+            from app.services.referral import find_by_code
+            referrer = find_by_code(ref_code)
+        except Exception:
+            referrer = None
+
+    user = User(
+        username=username, email=stored_email, name=name,
+        avatar='img/default_avatar_male.webp', country_code=country_code,
+        phone=full_phone, phone_verified=False, terms_agreed=True,
+        referred_by_id=referrer.id if referrer else None,
+    )
+    user.set_password(password)
+    try:
+        assistant = ensure_anter_assistant_user()
+        db.session.add(user)
+        db.session.flush()
+        follow_anter_assistant_for_user(user, assistant)
+        send_welcome_message(user)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Native registration failed')
+        return _json_error('تعذر إنشاء الحساب حالياً. حاول مرة أخرى.', 500)
+
+    try:
+        from app.services.referral import get_or_create_referral_code
+        get_or_create_referral_code(user)
+    except Exception:
+        current_app.logger.exception('Referral code generation failed (non-fatal)')
+    try:
+        log_user_activity(user.id, 'registration')
+        contact = ' | '.join(([f'البريد: {email}'] if email else []) + ([f'الجوال: {full_phone}'] if full_phone else []))
+        db.session.add(Report(reporter_id=user.id, reason='verification:email', details=f'طلب تأكيد الحساب — {contact or "لا توجد وسيلة تواصل"}'))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Registration verification request failed')
+    try:
+        send_welcome_email(user)
+    except Exception:
+        current_app.logger.exception('Welcome email failed (non-fatal)')
+
+    raw_token, token = issue_mobile_token(user, str(data.get('deviceName', 'ANTER Android')).strip())
+    return jsonify({
+        'accessToken': raw_token, 'tokenType': 'Bearer',
+        'expiresAt': token.expires_at.isoformat() + 'Z',
+        'user': _user_payload(user),
+        'message': 'تم إنشاء الحساب. قد تحتاج إلى إكمال تأكيد الحساب مع إدارة ANTER.',
+    }), 201
+
+
 @mobile_api_bp.route('/auth/login', methods=['POST'])
 def login():
     data = request.get_json(silent=True) or {}

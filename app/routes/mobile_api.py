@@ -595,7 +595,43 @@ def user_profile(username):
         'isMutual': is_following and is_followed_by,
         'isSelf': other.id == user.id,
     })
-    return jsonify({'user': payload})
+
+    # Return the visible posts on this user's profile, respecting wall/privacy rules.
+    from app.models import Post, HiddenPost
+    from app.services.privacy import can_view_post
+    from app.utils.media_urls import avatar_url, post_image_url
+    hidden_ids = {
+        row.post_id for row in HiddenPost.query.filter_by(user_id=user.id).all()
+    }
+    post_query = Post.query.filter(
+        Post.author_id == other.id,
+        Post.moderation_status.in_(['clean', 'approved']),
+    ).order_by(Post.created_at.desc(), Post.id.desc())
+    if hidden_ids:
+        post_query = post_query.filter(~Post.id.in_(hidden_ids))
+    profile_posts = []
+    for post in post_query.limit(60).all():
+        if not can_view_post(user, post):
+            continue
+        my_like = post.likes.filter_by(user_id=user.id).first()
+        profile_posts.append({
+            'id': post.id,
+            'publicId': post.public_id,
+            'content': post.content or '',
+            'createdAt': post.created_at.isoformat() + 'Z',
+            'author': {
+                'id': other.id,
+                'username': other.username,
+                'name': other.name or other.username,
+                'avatar': avatar_url(other),
+            },
+            'likeCount': post.likes.count(),
+            'commentCount': post.comments.count(),
+            'liked': my_like is not None,
+            'reaction': my_like.reaction_type if my_like else None,
+            'imageUrl': post_image_url(post),
+        })
+    return jsonify({'user': payload, 'posts': profile_posts})
 
 
 @mobile_api_bp.route('/users/<string:username>/report', methods=['POST'])
@@ -1336,13 +1372,15 @@ def native_create_post():
     is_multipart = request.mimetype == 'multipart/form-data'
     data = request.form if is_multipart else (request.get_json(silent=True) or {})
     content = str(data.get('content', '')).strip()
-    if not content or len(content) > 2000:
-        return _json_error('اكتب منشورًا لا يتجاوز 2000 حرف.', 400)
+    if len(content) > 2000:
+        return _json_error('المنشور لا يمكن أن يتجاوز 2000 حرف.', 400)
     image_data = image_mime = None
     if is_multipart and request.files.get('image'):
         image_data, image_mime = prepare_image_data(request.files.get('image'))
         if not image_data:
             return _json_error('الصورة غير صالحة أو تجاوزت الحجم المسموح.', 400)
+    if not content and not image_data:
+        return _json_error('اكتب نصًا أو اختر صورة قبل النشر.', 400)
     post = Post(content=content, author_id=g.mobile_user.id, visibility='public', image_data=image_data, image_mime=image_mime)
     post.moderation_status = 'clean'
     db.session.add(post)

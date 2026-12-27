@@ -1330,11 +1330,17 @@ def native_feed():
 @mobile_api_required
 def native_create_post():
     from app.models import Post
-    data = request.get_json(silent=True) or {}
+    is_multipart = request.mimetype == 'multipart/form-data'
+    data = request.form if is_multipart else (request.get_json(silent=True) or {})
     content = str(data.get('content', '')).strip()
     if not content or len(content) > 2000:
         return _json_error('اكتب منشورًا لا يتجاوز 2000 حرف.', 400)
-    post = Post(content=content, author_id=g.mobile_user.id, visibility='public')
+    image_data = image_mime = None
+    if is_multipart and request.files.get('image'):
+        image_data, image_mime = prepare_image_data(request.files.get('image'))
+        if not image_data:
+            return _json_error('الصورة غير صالحة أو تجاوزت الحجم المسموح.', 400)
+    post = Post(content=content, author_id=g.mobile_user.id, visibility='public', image_data=image_data, image_mime=image_mime)
     post.moderation_status = 'clean'
     db.session.add(post)
     db.session.commit()
@@ -1406,11 +1412,21 @@ def native_stories_feed():
     from app.models import Story
     now = datetime.utcnow()
     if request.method == 'POST':
-        data = request.get_json(silent=True) or {}
+        is_multipart = request.mimetype == 'multipart/form-data'
+        data = request.form if is_multipart else (request.get_json(silent=True) or {})
         caption = str(data.get('caption') or '').strip()
-        if not caption or len(caption) > 200:
-            return _json_error('اكتب قصة نصية لا تتجاوز 200 حرف.', 400)
-        story = Story(user_id=g.mobile_user.id, caption=caption, media_type='text', is_active=True, expires_at=now + timedelta(hours=24))
+        if len(caption) > 200:
+            return _json_error('وصف القصة لا يمكن أن يتجاوز 200 حرف.', 400)
+        media_data = media_mime = None
+        media_type = 'text'
+        if is_multipart and request.files.get('media'):
+            media_data, media_mime = prepare_image_data(request.files.get('media'))
+            if not media_data:
+                return _json_error('صورة القصة غير صالحة أو تجاوزت الحجم المسموح.', 400)
+            media_type = 'image'
+        if not caption and not media_data:
+            return _json_error('اكتب قصة أو اختر صورة.', 400)
+        story = Story(user_id=g.mobile_user.id, caption=caption, media_type=media_type, media_data=media_data, media_mime=media_mime, is_active=True, expires_at=now + timedelta(hours=24))
         db.session.add(story)
         db.session.commit()
         return jsonify({'success': True, 'story': story.to_dict(g.mobile_user.id)}), 201

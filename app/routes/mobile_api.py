@@ -309,7 +309,7 @@ def login():
         (User.email == identifier.lower()) |
         (User.phone == identifier)
     ).first()
-    if user is None or not user.is_active or not user.check_password(password):
+    if user is None or not user.is_active or getattr(user, 'is_deleted', False) or getattr(user, 'is_banned', False) or not user.check_password(password):
         return _json_error('بيانات تسجيل الدخول غير صحيحة.', 401)
 
     raw_token, token = issue_mobile_token(user, device_name)

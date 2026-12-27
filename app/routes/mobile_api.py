@@ -40,6 +40,11 @@ def _user_payload(user):
         'isOnline': bool(user.last_seen and (datetime.utcnow() - user.last_seen).total_seconds() < 180),
         'bio': (user.bio or '').strip(),
         'lastSeen': user.last_seen.isoformat() + 'Z' if user.last_seen else None,
+        'emailVerified': bool(user.email_verified),
+        'phoneVerified': bool(user.phone_verified),
+        'isVerified': bool(user.is_verified),
+        'isFounder': bool(user.is_founder),
+        'isEarlyMember': bool(user.is_early_member),
     }
 
 
@@ -349,6 +354,47 @@ def logout():
 @mobile_api_required
 def me():
     return jsonify({'user': _user_payload(g.mobile_user)})
+
+
+@mobile_api_bp.route('/me', methods=['PATCH'])
+@mobile_api_required
+def update_me():
+    data = request.get_json(silent=True) or {}
+    user = g.mobile_user
+    if 'name' in data:
+        name = str(data.get('name') or '').strip()
+        if len(name) < 2 or len(name) > 100:
+            return _json_error('الاسم يجب أن يكون بين حرفين و100 حرف.', 400)
+        user.name = name
+    if 'bio' in data:
+        bio = str(data.get('bio') or '').strip()
+        if len(bio) > 500:
+            return _json_error('النبذة لا يمكن أن تتجاوز 500 حرف.', 400)
+        user.bio = bio
+    if 'gender' in data:
+        gender = str(data.get('gender') or '')
+        if gender not in ('', 'male', 'female'):
+            return _json_error('قيمة الجنس غير صالحة.', 400)
+        user.gender = gender
+    db.session.commit()
+    return jsonify({'success': True, 'user': _user_payload(user)})
+
+
+@mobile_api_bp.route('/auth/change-password', methods=['POST'])
+@mobile_api_required
+def change_mobile_password():
+    data = request.get_json(silent=True) or {}
+    current_password = str(data.get('currentPassword') or '')
+    new_password = str(data.get('newPassword') or '')
+    import re
+    user = g.mobile_user
+    if not current_password or not user.check_password(current_password):
+        return _json_error('كلمة المرور الحالية غير صحيحة.', 400)
+    if len(new_password) < 8 or len(new_password) > 256 or not re.search(r'[A-Za-z\u0600-\u06FF]', new_password) or not re.search(r'\d', new_password):
+        return _json_error('كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل وتحتوي حرفاً ورقماً.', 400)
+    user.set_password(new_password)
+    db.session.commit()
+    return jsonify({'success': True, 'message': 'تم تغيير كلمة المرور.'})
 
 
 @mobile_api_bp.route('/devices', methods=['GET'])

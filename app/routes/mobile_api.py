@@ -506,6 +506,71 @@ def find_friends():
     })
 
 
+@mobile_api_bp.route('/search/users', methods=['GET'])
+@mobile_api_required
+def search_mobile_users():
+    query = str(request.args.get('q', '')).strip()
+    if len(query) < 2:
+        return jsonify({'users': []})
+    pattern = f'%{query[:80]}%'
+    blocked_ids = {
+        row.blocked_id for row in UserBlock.query.filter_by(blocker_id=g.mobile_user.id).all()
+    }
+    blocked_ids.update({
+        row.blocker_id for row in UserBlock.query.filter_by(blocked_id=g.mobile_user.id).all()
+    })
+    query_users = User.query.filter(
+        User.is_active.is_(True),
+        User.is_deleted.is_(False),
+        or_(User.username.ilike(pattern), User.name.ilike(pattern)),
+    ).order_by(User.name.asc()).limit(40).all()
+    items = []
+    for other in query_users:
+        if other.id == g.mobile_user.id or other.id in blocked_ids:
+            continue
+        payload = _user_payload(other)
+        payload['isFollowing'] = Follow.query.filter_by(follower_id=g.mobile_user.id, followed_id=other.id).first() is not None
+        payload['isPrivate'] = bool(other.is_private)
+        items.append(payload)
+    return jsonify({'users': items})
+
+
+@mobile_api_bp.route('/users/<string:username>/follow', methods=['POST'])
+@mobile_api_required
+def follow_mobile_user(username):
+    user = g.mobile_user
+    other = _target_from_username(username)
+    if other is None:
+        return _json_error('المستخدم غير موجود.', 404)
+    if other.id == user.id:
+        return _json_error('لا يمكنك متابعة نفسك.', 400)
+    if is_blocked_between(user.id, other.id):
+        return _json_error('لا يمكن متابعة هذا الحساب.', 403)
+    if other.is_private:
+        return _json_error('هذا الحساب خاص. طلبات المتابعة غير متاحة في نسخة الهاتف حتى الآن.', 403)
+    row = Follow.query.filter_by(follower_id=user.id, followed_id=other.id).first()
+    if row is None:
+        db.session.add(Follow(follower_id=user.id, followed_id=other.id))
+        from app.models import Notification
+        db.session.add(Notification(user_id=other.id, actor_id=user.id, action='follow'))
+        db.session.commit()
+    return jsonify({'success': True, 'isFollowing': True})
+
+
+@mobile_api_bp.route('/users/<string:username>/follow', methods=['DELETE'])
+@mobile_api_required
+def unfollow_mobile_user(username):
+    user = g.mobile_user
+    other = _target_from_username(username)
+    if other is None:
+        return _json_error('المستخدم غير موجود.', 404)
+    row = Follow.query.filter_by(follower_id=user.id, followed_id=other.id).first()
+    if row is not None:
+        db.session.delete(row)
+        db.session.commit()
+    return jsonify({'success': True, 'isFollowing': False})
+
+
 @mobile_api_bp.route('/users/<string:username>', methods=['GET'])
 @mobile_api_required
 def user_profile(username):

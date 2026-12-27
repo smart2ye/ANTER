@@ -1291,7 +1291,7 @@ def native_feed():
         author = User.query.get(post.author_id)
         if not author or getattr(author, 'is_deleted', False):
             continue
-        from app.utils.media_urls import avatar_url
+        from app.utils.media_urls import avatar_url, post_image_url
         my_like = post.likes.filter_by(user_id=user.id).first()
         result.append({
             'id': post.id, 'publicId': post.public_id, 'content': post.content or '',
@@ -1299,7 +1299,7 @@ def native_feed():
             'author': {'id': author.id, 'username': author.username, 'name': author.name or author.username, 'avatar': avatar_url(author)},
             'likeCount': post.likes.count(), 'commentCount': post.comments.count(),
             'liked': my_like is not None, 'reaction': my_like.reaction_type if my_like else None,
-            'imageUrl': (post.image or '') if not post.image_data else f'/media/post/{post.id}',
+            'imageUrl': post_image_url(post),
         })
     return jsonify({'posts': result, 'page': page, 'hasMore': len(result) == per_page})
 

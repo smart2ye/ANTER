@@ -1378,11 +1378,20 @@ def native_post_comments(post_id):
     return jsonify({'comments': comments, 'commentCount': post.comments.count()})
 
 
-@mobile_api_bp.route('/stories', methods=['GET'])
+@mobile_api_bp.route('/stories', methods=['GET', 'POST'])
 @mobile_api_required
 def native_stories_feed():
     from app.models import Story
     now = datetime.utcnow()
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        caption = str(data.get('caption') or '').strip()
+        if not caption or len(caption) > 200:
+            return _json_error('اكتب قصة نصية لا تتجاوز 200 حرف.', 400)
+        story = Story(user_id=g.mobile_user.id, caption=caption, media_type='text', is_active=True, expires_at=now + timedelta(hours=24))
+        db.session.add(story)
+        db.session.commit()
+        return jsonify({'success': True, 'story': story.to_dict(g.mobile_user.id)}), 201
     ids = [row.followed_id for row in Follow.query.filter_by(follower_id=g.mobile_user.id).all()]
     ids.append(g.mobile_user.id)
     stories = Story.query.filter(Story.user_id.in_(ids), Story.is_active.is_(True), Story.expires_at > now).order_by(Story.created_at.desc()).all()

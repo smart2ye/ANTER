@@ -1370,7 +1370,7 @@ def native_feed():
         result.append({
             'id': post.id, 'publicId': post.public_id, 'content': post.content or '',
             'createdAt': post.created_at.isoformat() + 'Z',
-            'author': {'id': author.id, 'username': author.username, 'name': author.name or author.username, 'avatar': avatar_url(author), 'isVerified': bool(author.is_verified), 'isFounder': bool(author.is_founder), 'isEarlyMember': bool(author.is_early_member)},
+            'author': {'id': author.id, 'username': author.username, 'name': author.name or author.username, 'avatar': avatar_url(author), 'isVerified': bool(author.is_verified), 'isFounder': bool(author.is_founder), 'isEarlyMember': bool(author.is_early_member), 'isFollowing': Follow.query.filter_by(follower_id=user.id, followed_id=author.id).first() is not None},
             'likeCount': post.likes.count(), 'commentCount': post.comments.count(),
             'liked': my_like is not None, 'reaction': my_like.reaction_type if my_like else None,
             'imageUrl': post_image_url(post),

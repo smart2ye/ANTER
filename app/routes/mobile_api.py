@@ -1478,7 +1478,7 @@ def native_stories_feed():
         owner = story.user
         if not owner or getattr(owner, 'is_deleted', False):
             continue
-        entry = groups.setdefault(owner.id, {'user': {'id': owner.id, 'username': owner.username, 'name': owner.name or owner.username, 'avatar': avatar_url(owner)}, 'stories': []})
+        entry = groups.setdefault(owner.id, {'user': {'id': owner.id, 'username': owner.username, 'name': owner.name or owner.username, 'avatar': avatar_url(owner), 'isVerified': bool(owner.is_verified), 'isFounder': bool(owner.is_founder), 'isEarlyMember': bool(owner.is_early_member)}, 'stories': []})
         entry['stories'].append(story.to_dict(g.mobile_user.id))
     return jsonify({'users': list(groups.values())})
 

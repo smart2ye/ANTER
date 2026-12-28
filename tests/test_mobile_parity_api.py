@@ -48,6 +48,10 @@ def test_mobile_post_detail_and_comment_interactions(client, app):
     assert payload["post"]["content"] == "منشور اختبار API"
     assert payload["comments"][0]["id"] == comment_id
 
+    feed = client.get("/api/mobile/v1/feed", headers=headers)
+    assert feed.status_code == 200
+    assert any(row["author"]["username"] == "parity_owner" and row["author"]["isFollowing"] for row in feed.get_json()["posts"])
+
     reaction = client.post(f"/api/mobile/v1/comments/{comment_id}/like", headers=headers)
     assert reaction.status_code == 200
     assert reaction.get_json()["liked"] is True

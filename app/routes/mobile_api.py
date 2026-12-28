@@ -5,7 +5,7 @@ import json
 from datetime import datetime
 
 from flask import Blueprint, Response, current_app, g, jsonify, request
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from werkzeug.utils import secure_filename
 
 from app.extensions import csrf, db
@@ -602,7 +602,10 @@ def user_profile(username):
         row.post_id for row in HiddenPost.query.filter_by(user_id=user.id).all()
     }
     post_query = Post.query.filter(
-        Post.author_id == other.id,
+        or_(
+            Post.wall_owner_id == other.id,
+            and_(Post.author_id == other.id, Post.wall_owner_id.is_(None)),
+        ),
         Post.moderation_status.in_(['clean', 'approved']),
     ).order_by(Post.created_at.desc(), Post.id.desc())
     if hidden_ids:

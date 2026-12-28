@@ -65,6 +65,7 @@ def _post(post, viewer):
             "id": author.id, "username": author.username, "name": author.name or author.username,
             "avatar": avatar_url(author), "isVerified": bool(author.is_verified),
             "isFounder": bool(author.is_founder), "isEarlyMember": bool(author.is_early_member),
+            "isFollowing": Follow.query.filter_by(follower_id=viewer.id, followed_id=author.id).first() is not None,
         },
         "likeCount": post.likes.count(), "commentCount": post.comments.count(),
         "repostCount": Repost.query.filter_by(post_id=post.id).count(), "liked": like is not None,

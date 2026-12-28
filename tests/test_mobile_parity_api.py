@@ -104,3 +104,44 @@ def test_mobile_haraj_and_moments_are_bearer_authenticated(client, app):
     moments = client.get("/api/mobile/v1/moments", headers=headers)
     assert moments.status_code == 200
     assert "moments" in moments.get_json()
+
+def test_mobile_wall_posts_and_profile_videos(client, app):
+    with app.app_context():
+        owner = make_user("parity_wall_owner")
+        writer = make_user("parity_wall_writer")
+        headers = auth_headers(writer)
+        owner_name = owner.username
+
+    posted = client.post(
+        f"/api/mobile/v1/users/{owner_name}/wall",
+        headers=headers,
+        json={"content": "منشور على حائط المستخدم"},
+    )
+    assert posted.status_code == 201
+
+    profile = client.get(f"/api/mobile/v1/users/{owner_name}", headers=headers)
+    assert profile.status_code == 200
+    assert any(item["content"] == "منشور على حائط المستخدم" for item in profile.get_json()["posts"])
+
+    videos = client.get(f"/api/mobile/v1/users/{owner_name}/videos", headers=headers)
+    assert videos.status_code == 200
+    assert videos.get_json()["videos"] == []
+
+
+def test_mobile_privacy_settings_include_mentions(client, app):
+    with app.app_context():
+        user = make_user("parity_settings_user")
+        headers = auth_headers(user)
+
+    current = client.get("/api/mobile/v1/settings", headers=headers)
+    assert current.status_code == 200
+    assert current.get_json()["mentionPrivacy"] == "followers_only"
+
+    updated = client.post(
+        "/api/mobile/v1/settings",
+        headers=headers,
+        json={"mentionPrivacy": "nobody"},
+    )
+    assert updated.status_code == 200
+    current = client.get("/api/mobile/v1/settings", headers=headers)
+    assert current.get_json()["mentionPrivacy"] == "nobody"

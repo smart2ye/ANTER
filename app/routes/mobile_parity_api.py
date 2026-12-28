@@ -15,7 +15,7 @@ from app.models import (
     Notification, Report, Story, StoryView,
 )
 from app.services.mobile_api_auth import mobile_api_required
-from app.services.privacy import can_view_profile, can_view_post
+from app.services.privacy import can_view_profile, can_view_post, can_post_on_wall
 from app.utils.image_storage import prepare_image_data, prepare_avatar_data
 
 mobile_parity_bp = Blueprint("mobile_parity", __name__, url_prefix="/api/mobile/v1")
@@ -562,3 +562,44 @@ def request_verification():
                           details=details or "طلب توثيق الحساب من تطبيق ANTER.", status="pending"))
     db.session.commit()
     return jsonify({"success": True, "message": "تم تسجيل طلب التوثيق لدى إدارة ANTER."}), 201
+
+
+@mobile_parity_bp.route("/users/<string:username>/videos", methods=["GET"])
+@mobile_api_required
+def user_videos(username):
+    from sqlalchemy.orm import defer
+    viewer = g.mobile_user
+    target = User.query.filter_by(username=username).first()
+    if target is None or not can_view_profile(viewer, target):
+        return _error("الملف الشخصي غير متاح.", 403 if target else 404)
+    page = max(1, request.args.get("page", 1, type=int))
+    limit = min(30, max(1, request.args.get("limit", 15, type=int)))
+    rows = (Video.query.options(defer(Video.video_data), defer(Video.thumbnail_data))
+            .filter_by(author_id=target.id).order_by(Video.created_at.desc(), Video.id.desc())
+            .offset((page-1)*limit).limit(limit+1).all())
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    return jsonify({"videos": [_video(row, viewer) for row in rows], "page": page, "hasMore": has_more})
+
+
+@mobile_parity_bp.route("/users/<string:username>/wall", methods=["POST"])
+@mobile_api_required
+def post_on_user_wall(username):
+    from app.models import Notification
+    viewer = g.mobile_user
+    owner = User.query.filter_by(username=username).first()
+    if owner is None or owner.is_deleted:
+        return _error("المستخدم غير موجود.", 404)
+    if not can_post_on_wall(viewer, owner):
+        return _error("لا يمكنك الكتابة على حائط هذا المستخدم.", 403)
+    data = request.get_json(silent=True) or {}
+    content = str(data.get("content", "")).strip()
+    if not content or len(content) > 3000:
+        return _error("نص المنشور يجب أن يكون بين حرف واحد و3000 حرف.")
+    post = Post(content=content, author_id=viewer.id, wall_owner_id=owner.id, visibility="public")
+    db.session.add(post)
+    db.session.flush()
+    if owner.id != viewer.id:
+        db.session.add(Notification(user_id=owner.id, actor_id=viewer.id, action="wall_post", post_id=post.id))
+    db.session.commit()
+    return jsonify({"success": True, "post": _post(post, viewer)}), 201

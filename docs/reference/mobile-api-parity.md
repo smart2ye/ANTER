@@ -52,6 +52,20 @@ All endpoints in this document require an ANTER mobile bearer token unless expli
 - `POST /ai/assist` — suggest a post, improve text or suggest a comment (`action`, `text` or `postId`).
 - `GET /ai/summarize/:post_id` — summarize a visible post.
 
+## Haraj marketplace
+- `GET /haraj/cities?region=...` — regions and cities.
+- `GET /haraj/listings` — filtered, paginated active listings.
+- `POST /haraj/listings` — create a listing with 1–3 images, acceptance of the marketplace terms and the 1% pledge.
+- `GET /haraj/listings/:public_id` — listing details, images, comments and seller rating.
+- `PATCH /haraj/listings/:public_id`, `DELETE /haraj/listings/:public_id`
+- `POST /haraj/listings/:public_id/sold`, `POST /haraj/listings/:public_id/renew`
+- `POST /haraj/listings/:public_id/react` — like/save toggle.
+- `GET /haraj/listings/:public_id/comments`, `POST /haraj/listings/:public_id/comments`
+- `DELETE /haraj/comments/:comment_id`
+- `POST /haraj/listings/:public_id/report`, `POST /haraj/listings/:public_id/rate`
+- `GET /haraj/seller/:username`, `GET /haraj/settings`, `POST /haraj/settings`
+- `GET /haraj/conversations`, `GET /haraj/listings/:public_id/messages/:other_username`, `POST /haraj/listings/:public_id/messages/:other_username`
+
 ## Validation
 - Automated tests cover bearer authentication, post detail, comment reaction authorization, post edit ownership and repost.
 - These endpoints still require deployment to the ANTER server and live integration testing before the Android app can rely on them in production.

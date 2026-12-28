@@ -5,7 +5,7 @@ import json
 from datetime import datetime
 
 from flask import Blueprint, Response, current_app, g, jsonify, request
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from werkzeug.utils import secure_filename
 
 from app.extensions import csrf, db
@@ -546,8 +546,6 @@ def follow_mobile_user(username):
         return _json_error('لا يمكنك متابعة نفسك.', 400)
     if is_blocked_between(user.id, other.id):
         return _json_error('لا يمكن متابعة هذا الحساب.', 403)
-    if other.is_private or (other.profile_visibility or 'public') != 'public':
-        return _json_error('هذا الحساب يقيّد المتابعة. طلبات المتابعة غير متاحة في نسخة الهاتف حتى الآن.', 403)
     row = Follow.query.filter_by(follower_id=user.id, followed_id=other.id).first()
     if row is None:
         db.session.add(Follow(follower_id=user.id, followed_id=other.id))
@@ -604,7 +602,10 @@ def user_profile(username):
         row.post_id for row in HiddenPost.query.filter_by(user_id=user.id).all()
     }
     post_query = Post.query.filter(
-        Post.author_id == other.id,
+        or_(
+            Post.wall_owner_id == other.id,
+            and_(Post.author_id == other.id, Post.wall_owner_id.is_(None)),
+        ),
         Post.moderation_status.in_(['clean', 'approved']),
     ).order_by(Post.created_at.desc(), Post.id.desc())
     if hidden_ids:
@@ -614,17 +615,22 @@ def user_profile(username):
         if not can_view_post(user, post):
             continue
         my_like = post.likes.filter_by(user_id=user.id).first()
+        post_author = post.author
         profile_posts.append({
             'id': post.id,
             'publicId': post.public_id,
             'content': post.content or '',
             'createdAt': post.created_at.isoformat() + 'Z',
             'author': {
-                'id': other.id,
-                'username': other.username,
-                'name': other.name or other.username,
-                'avatar': avatar_url(other),
+                'id': post_author.id,
+                'username': post_author.username,
+                'name': post_author.name or post_author.username,
+                'avatar': avatar_url(post_author),
+                'isVerified': bool(post_author.is_verified),
+                'isFounder': bool(post_author.is_founder),
+                'isEarlyMember': bool(post_author.is_early_member),
             },
+            'wallOwner': {'id': other.id, 'username': other.username} if post.wall_owner_id else None,
             'likeCount': post.likes.count(),
             'commentCount': post.comments.count(),
             'liked': my_like is not None,
@@ -684,6 +690,7 @@ def get_settings():
         'hideFollowers': bool(user.hide_followers),
         'showOnlineStatus': bool(user.show_online_status),
         'messagePrivacy': user.message_privacy or 'everyone',
+        'mentionPrivacy': user.mention_privacy or 'followers_only',
     })
 
 
@@ -719,6 +726,12 @@ def update_settings():
         v = data['messagePrivacy']
         if v in ('everyone', 'followers', 'none'):
             user.message_privacy = v
+            changed = True
+
+    if 'mentionPrivacy' in data:
+        v = data['mentionPrivacy']
+        if v in ('everyone', 'followers_only', 'nobody'):
+            user.mention_privacy = v
             changed = True
 
     if changed:
@@ -1357,7 +1370,7 @@ def native_feed():
         result.append({
             'id': post.id, 'publicId': post.public_id, 'content': post.content or '',
             'createdAt': post.created_at.isoformat() + 'Z',
-            'author': {'id': author.id, 'username': author.username, 'name': author.name or author.username, 'avatar': avatar_url(author)},
+            'author': {'id': author.id, 'username': author.username, 'name': author.name or author.username, 'avatar': avatar_url(author), 'isVerified': bool(author.is_verified), 'isFounder': bool(author.is_founder), 'isEarlyMember': bool(author.is_early_member)},
             'likeCount': post.likes.count(), 'commentCount': post.comments.count(),
             'liked': my_like is not None, 'reaction': my_like.reaction_type if my_like else None,
             'imageUrl': post_image_url(post),
@@ -1480,7 +1493,7 @@ def native_stories_feed():
         owner = story.user
         if not owner or getattr(owner, 'is_deleted', False):
             continue
-        entry = groups.setdefault(owner.id, {'user': {'id': owner.id, 'username': owner.username, 'name': owner.name or owner.username, 'avatar': avatar_url(owner)}, 'stories': []})
+        entry = groups.setdefault(owner.id, {'user': {'id': owner.id, 'username': owner.username, 'name': owner.name or owner.username, 'avatar': avatar_url(owner), 'isVerified': bool(owner.is_verified), 'isFounder': bool(owner.is_founder), 'isEarlyMember': bool(owner.is_early_member)}, 'stories': []})
         entry['stories'].append(story.to_dict(g.mobile_user.id))
     return jsonify({'users': list(groups.values())})
 

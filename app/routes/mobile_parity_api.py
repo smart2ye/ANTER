@@ -25,6 +25,12 @@ csrf.exempt(mobile_parity_bp)
 def _error(message, status=400):
     return jsonify({"error": message}), status
 
+def _blocked_ids(viewer):
+    from app.models import UserBlock
+    ids = {row.blocked_id for row in UserBlock.query.filter_by(blocker_id=viewer.id).all()}
+    ids.update(row.blocker_id for row in UserBlock.query.filter_by(blocked_id=viewer.id).all())
+    return ids
+
 
 def _user(user, viewer=None):
     from app.utils.media_urls import avatar_url
@@ -93,10 +99,17 @@ def explore():
     from app.services.explore_service import trending_posts, trending_reels, trending_users
     viewer = g.mobile_user
     limit = min(30, max(1, request.args.get("limit", 15, type=int)))
+    blocked = _blocked_ids(viewer)
+    users = [item for item in trending_users(viewer, limit=limit * 2)
+             if item.id not in blocked and not item.is_deleted][:limit]
+    posts = [item for item in trending_posts(viewer, limit=limit * 2)
+             if can_view_post(viewer, item)][:limit]
+    reels = [item for item in trending_reels(viewer, limit=limit * 2)
+             if item.author_id not in blocked and not item.author.is_deleted][:limit]
     return jsonify({
-        "users": [_user(item, viewer) for item in trending_users(viewer, limit=limit)],
-        "posts": [_post(item, viewer) for item in trending_posts(viewer, limit=limit)],
-        "reels": [_video(item, viewer) for item in trending_reels(viewer, limit=limit)],
+        "users": [_user(item, viewer) for item in users],
+        "posts": [_post(item, viewer) for item in posts],
+        "reels": [_video(item, viewer) for item in reels],
     })
 
 
@@ -108,12 +121,16 @@ def search_all():
     term = str(request.args.get("q", "")).strip()[:80]
     if len(term) < 2:
         return jsonify({"users": [], "posts": [], "reels": []})
-    posts = trending_posts(viewer, limit=20, query=term, hours=24 * 90)
-    reels = trending_reels(viewer, limit=20, query=term, days=365)
-    users = search_users(viewer, term, limit=20)
+    blocked = _blocked_ids(viewer)
+    posts = [item for item in trending_posts(viewer, limit=40, query=term, hours=24 * 90)
+             if can_view_post(viewer, item)][:20]
+    reels = [item for item in trending_reels(viewer, limit=40, query=term, days=365)
+             if item.author_id not in blocked and not item.author.is_deleted][:20]
+    users = [item for item in search_users(viewer, term, limit=40)
+             if item.id not in blocked and not item.is_deleted][:20]
     return jsonify({
         "users": [_user(item, viewer) for item in users],
-        "posts": [_post(item, viewer) for item in posts if can_view_post(viewer, item)],
+        "posts": [_post(item, viewer) for item in posts],
         "reels": [_video(item, viewer) for item in reels],
     })
 
@@ -149,7 +166,9 @@ def followers(username):
     rows = target.followers.order_by(Follow.created_at.desc()).offset((page-1)*limit).limit(limit+1).all()
     has_more = len(rows) > limit
     rows = rows[:limit]
-    return jsonify({"users": [_user(row.follower, viewer) for row in rows],
+    blocked = _blocked_ids(viewer)
+    visible = [row.follower for row in rows if row.follower and row.follower.id not in blocked and not row.follower.is_deleted]
+    return jsonify({"users": [_user(person, viewer) for person in visible],
                     "page": page, "hasMore": has_more})
 
 
@@ -167,7 +186,9 @@ def following(username):
     rows = target.following.order_by(Follow.created_at.desc()).offset((page-1)*limit).limit(limit+1).all()
     has_more = len(rows) > limit
     rows = rows[:limit]
-    return jsonify({"users": [_user(row.followed, viewer) for row in rows],
+    blocked = _blocked_ids(viewer)
+    visible = [row.followed for row in rows if row.followed and row.followed.id not in blocked and not row.followed.is_deleted]
+    return jsonify({"users": [_user(person, viewer) for person in visible],
                     "page": page, "hasMore": has_more})
 
 

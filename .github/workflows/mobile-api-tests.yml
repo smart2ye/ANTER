@@ -6,6 +6,8 @@ on:
       - "app/routes/mobile_api.py"
       - "app/routes/mobile_parity_api.py"
       - "app/routes/mobile_interactions_api.py"
+      - "app/routes/mobile_extras_api.py"
+      - "app/routes/mobile_haraj_api.py"
       - "app/routes/__init__.py"
       - "tests/test_mobile_parity_api.py"
       - "requirements.txt"

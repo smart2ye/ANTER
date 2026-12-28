@@ -91,3 +91,16 @@ def test_mobile_post_update_and_repost(client, app):
     repost = client.post(f"/api/mobile/v1/posts/{post_id}/repost", headers=viewer_headers)
     assert repost.status_code == 200
     assert repost.get_json()["reposted"] is True
+
+def test_mobile_haraj_and_moments_are_bearer_authenticated(client, app):
+    with app.app_context():
+        user = make_user("parity_market_user")
+        headers = auth_headers(user)
+
+    haraj = client.get("/api/mobile/v1/haraj/listings", headers=headers)
+    assert haraj.status_code == 200
+    assert haraj.get_json()["listings"] == []
+
+    moments = client.get("/api/mobile/v1/moments", headers=headers)
+    assert moments.status_code == 200
+    assert "moments" in moments.get_json()

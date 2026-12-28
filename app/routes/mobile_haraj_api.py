@@ -191,7 +191,8 @@ def listing_detail(public_id):
         db.session.delete(item)
         db.session.commit()
         return jsonify({"success": True, "deleted": True})
-    data = request.form
+    is_multipart = request.mimetype == "multipart/form-data"
+    data = request.form if is_multipart else (request.get_json(silent=True) or {})
     if data.get("title") is not None:
         title = str(data.get("title", "")).strip()
         if len(title) < 3 or len(title) > 120:
@@ -207,13 +208,30 @@ def listing_detail(public_id):
             if data[field] not in allowed:
                 return _error("قيمة حقل الإعلان غير صالحة.")
             setattr(item, {"listingType": "listing_type"}.get(field, field), data[field])
+    if data.get("subcategory") is not None:
+        subcategory = str(data.get("subcategory") or "").strip()
+        if subcategory and subcategory not in LISTING_SUBCATEGORIES.get(item.category, {}):
+            return _error("الفئة الفرعية غير صالحة.")
+        item.subcategory = subcategory or None
     if data.get("region"):
         region = str(data["region"]).strip()
         city = str(data.get("city", item.city)).strip()
         if region not in all_regions() or city not in cities_for_region(region):
             return _error("المنطقة أو المدينة غير صالحة.")
         item.region, item.city = region, city
-    uploads = [file for file in request.files.getlist("images") if file and file.filename]
+    if data.get("price") is not None:
+        try:
+            price = int(data.get("price")) if str(data.get("price")).strip() else None
+        except (TypeError, ValueError):
+            return _error("السعر يجب أن يكون رقماً صحيحاً.")
+        if price is not None and price < 0:
+            return _error("السعر لا يمكن أن يكون سالباً.")
+        item.price = price
+    if data.get("negotiable") is not None:
+        item.negotiable = str(data.get("negotiable")).lower() in {"true", "1", "on"}
+    if data.get("showWhatsapp") is not None:
+        item.show_whatsapp = str(data.get("showWhatsapp")).lower() in {"true", "1", "on"}
+    uploads = [file for file in request.files.getlist("images") if file and file.filename] if is_multipart else []
     if uploads:
         if len(uploads) > 3:
             return _error("3 صور كحد أقصى.")

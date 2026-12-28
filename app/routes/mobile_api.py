@@ -615,20 +615,22 @@ def user_profile(username):
         if not can_view_post(user, post):
             continue
         my_like = post.likes.filter_by(user_id=user.id).first()
+        post_author = post.author
         profile_posts.append({
             'id': post.id,
             'publicId': post.public_id,
             'content': post.content or '',
             'createdAt': post.created_at.isoformat() + 'Z',
             'author': {
-                'id': other.id,
-                'username': other.username,
-                'name': other.name or other.username,
-                'avatar': avatar_url(other),
-                'isVerified': bool(other.is_verified),
-                'isFounder': bool(other.is_founder),
-                'isEarlyMember': bool(other.is_early_member),
+                'id': post_author.id,
+                'username': post_author.username,
+                'name': post_author.name or post_author.username,
+                'avatar': avatar_url(post_author),
+                'isVerified': bool(post_author.is_verified),
+                'isFounder': bool(post_author.is_founder),
+                'isEarlyMember': bool(post_author.is_early_member),
             },
+            'wallOwner': {'id': other.id, 'username': other.username} if post.wall_owner_id else None,
             'likeCount': post.likes.count(),
             'commentCount': post.comments.count(),
             'liked': my_like is not None,

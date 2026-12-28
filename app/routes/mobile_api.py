@@ -622,6 +622,9 @@ def user_profile(username):
                 'username': other.username,
                 'name': other.name or other.username,
                 'avatar': avatar_url(other),
+                'isVerified': bool(other.is_verified),
+                'isFounder': bool(other.is_founder),
+                'isEarlyMember': bool(other.is_early_member),
             },
             'likeCount': post.likes.count(),
             'commentCount': post.comments.count(),
@@ -1355,7 +1358,7 @@ def native_feed():
         result.append({
             'id': post.id, 'publicId': post.public_id, 'content': post.content or '',
             'createdAt': post.created_at.isoformat() + 'Z',
-            'author': {'id': author.id, 'username': author.username, 'name': author.name or author.username, 'avatar': avatar_url(author)},
+            'author': {'id': author.id, 'username': author.username, 'name': author.name or author.username, 'avatar': avatar_url(author), 'isVerified': bool(author.is_verified), 'isFounder': bool(author.is_founder), 'isEarlyMember': bool(author.is_early_member)},
             'likeCount': post.likes.count(), 'commentCount': post.comments.count(),
             'liked': my_like is not None, 'reaction': my_like.reaction_type if my_like else None,
             'imageUrl': post_image_url(post),

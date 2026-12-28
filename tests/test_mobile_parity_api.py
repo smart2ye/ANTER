@@ -149,3 +149,20 @@ def test_mobile_privacy_settings_include_mentions(client, app):
     assert updated.status_code == 200
     current = client.get("/api/mobile/v1/settings", headers=headers)
     assert current.get_json()["mentionPrivacy"] == "nobody"
+
+
+def test_mobile_explore_returns_recommendations_and_trends(client, app):
+    with app.app_context():
+        viewer = make_user("parity_discovery_viewer")
+        author = make_user("parity_discovery_author")
+        post = Post(content="منشور #انتر لاختبار الترند", author_id=author.id, visibility="public")
+        db.session.add(post)
+        db.session.commit()
+        headers = auth_headers(viewer)
+
+    response = client.get("/api/mobile/v1/explore?limit=10", headers=headers)
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert "users" in payload and "posts" in payload and "reels" in payload
+    assert "trendingHashtags" in payload
+    assert "ranking" in payload

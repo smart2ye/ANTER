@@ -685,6 +685,7 @@ def get_settings():
         'hideFollowers': bool(user.hide_followers),
         'showOnlineStatus': bool(user.show_online_status),
         'messagePrivacy': user.message_privacy or 'everyone',
+        'mentionPrivacy': user.mention_privacy or 'followers_only',
     })
 
 
@@ -720,6 +721,12 @@ def update_settings():
         v = data['messagePrivacy']
         if v in ('everyone', 'followers', 'none'):
             user.message_privacy = v
+            changed = True
+
+    if 'mentionPrivacy' in data:
+        v = data['mentionPrivacy']
+        if v in ('everyone', 'followers_only', 'nobody'):
+            user.mention_privacy = v
             changed = True
 
     if changed:

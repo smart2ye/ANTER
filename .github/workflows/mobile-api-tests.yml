@@ -10,6 +10,7 @@ on:
       - "app/routes/mobile_haraj_api.py"
       - "app/routes/__init__.py"
       - "tests/test_mobile_parity_api.py"
+      - "tests/conftest.py"
       - "requirements.txt"
       - ".github/workflows/mobile-api-tests.yml"
   push:

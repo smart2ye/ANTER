@@ -191,7 +191,7 @@ def update_or_delete_post(post_id):
         post.content = content
     if "visibility" in data:
         visibility = str(data.get("visibility") or "")
-        if visibility not in {"public", "followers", "private"}:
+        if visibility not in {"public", "followers", "only_me"}:
             return _error("مستوى الخصوصية غير صالح.")
         post.visibility = visibility
     if is_multipart and request.files.get("image"):

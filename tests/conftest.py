@@ -31,8 +31,7 @@ def app():
     finally:
         with app.app_context():
             db.session.remove()
-
-        db.engine.dispose()
+            db.engine.dispose()
 
         try:
             os.remove(db_path)

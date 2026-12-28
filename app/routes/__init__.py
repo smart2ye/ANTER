@@ -6,6 +6,7 @@ from .posts import posts_bp
 from .admin import admin_bp
 from .messages import messages_bp
 from .mobile_api import mobile_api_bp
+from .mobile_parity_api import mobile_parity_bp
 from .api import api_bp
 from .notifications import notifications_bp
 from .videos import videos_bp
@@ -29,6 +30,7 @@ def register_blueprints(app: Flask):
     app.register_blueprint(admin_bp, url_prefix='/admin')
     app.register_blueprint(messages_bp, url_prefix='/messages')
     app.register_blueprint(mobile_api_bp)
+    app.register_blueprint(mobile_parity_bp)
     app.register_blueprint(api_bp)
     app.register_blueprint(notifications_bp, url_prefix='/notifications')
     app.register_blueprint(videos_bp, url_prefix='/videos')

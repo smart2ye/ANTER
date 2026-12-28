@@ -48,3 +48,5 @@ jobs:
           ADMIN_PATH: admin-mobile-api-tests
           DATABASE_URL: sqlite:////tmp/anter-mobile-api-tests.db
         run: python -m pytest -q tests/test_mobile_parity_api.py
+
+# Keep the focused API suite synchronized with parity endpoint changes.

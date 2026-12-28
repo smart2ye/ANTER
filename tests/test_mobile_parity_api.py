@@ -121,7 +121,7 @@ def test_mobile_wall_posts_and_profile_videos(client, app):
 
     profile = client.get(f"/api/mobile/v1/users/{owner_name}", headers=headers)
     assert profile.status_code == 200
-    assert any(item["content"] == "منشور على حائط المستخدم" for item in profile.get_json()["posts"])
+    assert any(item["content"] == "منشور على حائط المستخدم" and item["author"]["username"] == "parity_wall_writer" for item in profile.get_json()["posts"])
 
     videos = client.get(f"/api/mobile/v1/users/{owner_name}/videos", headers=headers)
     assert videos.status_code == 200

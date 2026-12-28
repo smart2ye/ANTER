@@ -97,20 +97,44 @@ def _video(video, viewer):
 @mobile_parity_bp.route("/explore", methods=["GET"])
 @mobile_api_required
 def explore():
-    from app.services.explore_service import trending_posts, trending_reels, trending_users
+    from collections import Counter
+    from app.services.explore_service import trending_posts, trending_users
+    from app.services.reels_ranker import rank_reels
     viewer = g.mobile_user
     limit = min(30, max(1, request.args.get("limit", 15, type=int)))
     blocked = _blocked_ids(viewer)
-    users = [item for item in trending_users(viewer, limit=limit * 2)
+
+    # Reuse the website's recommendation engines: mutual-follow suggestions,
+    # hot posts and personalized Reels ranking. Keep privacy/block filtering.
+    users = [item for item in trending_users(viewer, limit=limit * 3)
              if item.id not in blocked and not item.is_deleted][:limit]
-    posts = [item for item in trending_posts(viewer, limit=limit * 2)
-             if can_view_post(viewer, item)][:limit]
-    reels = [item for item in trending_reels(viewer, limit=limit * 2)
+    candidates = trending_posts(viewer, limit=limit * 3)
+    posts = [item for item in candidates
+             if item.author_id not in blocked and can_view_post(viewer, item)][:limit]
+    reels = [item for item in rank_reels(viewer, limit=limit * 3)
              if item.author_id not in blocked and not item.author.is_deleted][:limit]
+
+    # Trending hashtags are derived from the same hot-post candidate set.
+    tag_counts = Counter()
+    for post in candidates:
+        if post.author_id in blocked or not can_view_post(viewer, post):
+            continue
+        try:
+            for tag in post.hashtags:
+                tag_counts[(tag.name or "").strip().lstrip("#").lower()] += 1
+        except Exception:
+            continue
+    trending_hashtags = [
+        {"tag": tag, "postCount": count}
+        for tag, count in tag_counts.most_common(12) if tag
+    ]
+
     return jsonify({
         "users": [_user(item, viewer) for item in users],
         "posts": [_post(item, viewer) for item in posts],
         "reels": [_video(item, viewer) for item in reels],
+        "trendingHashtags": trending_hashtags,
+        "ranking": {"posts": "hot+freshness+local_relevance", "reels": "personalized_engagement_freshness"},
     })
 
 

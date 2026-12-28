@@ -546,8 +546,6 @@ def follow_mobile_user(username):
         return _json_error('لا يمكنك متابعة نفسك.', 400)
     if is_blocked_between(user.id, other.id):
         return _json_error('لا يمكن متابعة هذا الحساب.', 403)
-    if other.is_private or (other.profile_visibility or 'public') != 'public':
-        return _json_error('هذا الحساب يقيّد المتابعة. طلبات المتابعة غير متاحة في نسخة الهاتف حتى الآن.', 403)
     row = Follow.query.filter_by(follower_id=user.id, followed_id=other.id).first()
     if row is None:
         db.session.add(Follow(follower_id=user.id, followed_id=other.id))

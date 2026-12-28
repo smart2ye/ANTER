@@ -10,6 +10,8 @@ All endpoints in this document require an ANTER mobile bearer token unless expli
 - `GET /hashtags/:tag?page=1&limit=15` — posts for a hashtag.
 - `GET /users/:username/followers?page=1&limit=30`
 - `GET /users/:username/following?page=1&limit=30`
+- `GET /users/:username/videos?page=1&limit=15`
+- `POST /users/:username/wall` — publish to a user's wall with website wall-privacy checks.
 
 ## Posts and comments
 - `GET /posts/:post_id` — privacy-checked post details and first-level comments.
@@ -39,6 +41,9 @@ All endpoints in this document require an ANTER mobile bearer token unless expli
 - `DELETE /stories/:story_id`, `GET /stories/:story_id/viewers`
 - `GET /creator/dashboard` — creator overview counts.
 - `POST /verification/request` — submit an account verification request.
+
+- Native profile timelines now include posts published on the user's wall, matching the website profile.
+- Native privacy settings also expose `mentionPrivacy`.
 
 ## Compatibility corrections
 - Mobile follow now follows the same direct-follow behavior as the website, while still enforcing self-follow and block checks. The previous mobile-only rejection of private/profile-restricted accounts was not consistent with the website's follow endpoint.

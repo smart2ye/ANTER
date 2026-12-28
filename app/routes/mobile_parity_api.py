@@ -67,7 +67,7 @@ def _post(post, viewer):
             "isFounder": bool(author.is_founder), "isEarlyMember": bool(author.is_early_member),
         },
         "likeCount": post.likes.count(), "commentCount": post.comments.count(),
-        "repostCount": post.reposts.count(), "liked": like is not None,
+        "repostCount": Repost.query.filter_by(post_id=post.id).count(), "liked": like is not None,
         "reaction": like.reaction_type if like else None,
         "reposted": Repost.query.filter_by(user_id=viewer.id, post_id=post.id).first() is not None,
         "imageUrl": post_image_url(post),
@@ -253,7 +253,7 @@ def repost_post(post_id):
             db.session.add(Notification(user_id=post.author_id, actor_id=viewer.id,
                                         action="repost", post_id=post.id))
     db.session.commit()
-    return jsonify({"reposted": reposted, "count": post.reposts.count()})
+    return jsonify({"reposted": reposted, "count": Repost.query.filter_by(post_id=post.id).count()})
 
 
 @mobile_parity_bp.route("/posts/<int:post_id>/hide", methods=["POST", "DELETE"])

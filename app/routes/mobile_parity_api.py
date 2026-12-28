@@ -171,7 +171,7 @@ def following(username):
                     "page": page, "hasMore": has_more})
 
 
-@mobile_parity_bp.route("/posts/<int:post_id>", methods=["PATCH", "DELETE"])
+@mobile_parity_bp.route("/posts/<int:post_id>", methods=["GET", "PATCH", "DELETE"])
 @mobile_api_required
 def update_or_delete_post(post_id):
     viewer = g.mobile_user

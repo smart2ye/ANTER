@@ -176,6 +176,16 @@ def following(username):
 def update_or_delete_post(post_id):
     viewer = g.mobile_user
     post = Post.query.get_or_404(post_id)
+    if request.method == "GET":
+        if not can_view_post(viewer, post):
+            return _error("هذا المنشور غير متاح.", 403)
+        comments = Comment.query.filter_by(post_id=post.id, parent_id=None).order_by(Comment.created_at.asc()).limit(100).all()
+        return jsonify({"post": _post(post, viewer), "comments": [{
+            "id": row.id, "content": row.content, "createdAt": row.created_at.isoformat() + "Z",
+            "parentId": row.parent_id, "likeCount": row.likes.count(),
+            "liked": row.likes.filter_by(user_id=viewer.id).first() is not None,
+            "author": _user(row.author, viewer),
+        } for row in comments]})
     if post.author_id != viewer.id and not viewer.is_admin:
         return _error("لا تملك صلاحية تعديل أو حذف هذا المنشور.", 403)
     if request.method == "DELETE":
@@ -202,7 +212,6 @@ def update_or_delete_post(post_id):
     post.updated_at = datetime.utcnow()
     db.session.commit()
     return jsonify({"success": True, "post": _post(post, viewer)})
-
 
 @mobile_parity_bp.route("/posts/<int:post_id>/repost", methods=["POST"])
 @mobile_api_required

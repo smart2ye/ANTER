@@ -44,6 +44,14 @@ All endpoints in this document require an ANTER mobile bearer token unless expli
 - Mobile follow now follows the same direct-follow behavior as the website, while still enforcing self-follow and block checks. The previous mobile-only rejection of private/profile-restricted accounts was not consistent with the website's follow endpoint.
 - Native feed, profile-post and story-owner payloads include the official verification, founder and early-member badge flags.
 
+## Moments, annual review and AI
+- `GET /moments` — active moments with visible sample posts.
+- `GET /moments/:moment_id` — a moment and its visible posts.
+- `GET /year-in-review` and `GET /year-in-review/:year` — the authenticated user's annual summary.
+- `GET /year-in-review/:year/card.png` — render the authenticated user's annual share card.
+- `POST /ai/assist` — suggest a post, improve text or suggest a comment (`action`, `text` or `postId`).
+- `GET /ai/summarize/:post_id` — summarize a visible post.
+
 ## Validation
 - Automated tests cover bearer authentication, post detail, comment reaction authorization, post edit ownership and repost.
 - These endpoints still require deployment to the ANTER server and live integration testing before the Android app can rely on them in production.

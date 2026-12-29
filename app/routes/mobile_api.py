@@ -578,6 +578,9 @@ def user_profile(username):
     if other is None:
         return _json_error('المستخدم غير موجود.', 404)
     from app.services.privacy import can_view_profile
+    # Respect profile visibility and bilateral blocks before exposing profile metadata.
+    if is_blocked_between(user.id, other.id):
+        return _json_error('هذا الملف الشخصي غير متاح.', 403)
     if not can_view_profile(user, other):
         return _json_error('هذا الملف الشخصي خاص.', 403)
 
@@ -592,6 +595,14 @@ def user_profile(username):
         'isBlocked': is_blocked,
         'isMutual': is_following and is_followed_by,
         'isSelf': other.id == user.id,
+        # Counts remain visible like the website; the underlying lists still obey hide_followers.
+        'followerCount': other.followers.join(User, Follow.follower_id == User.id).filter(
+            User.is_deleted.is_(False), User.is_active.is_(True), User.is_banned.is_(False)
+        ).count(),
+        'followingCount': other.following.join(User, Follow.followed_id == User.id).filter(
+            User.is_deleted.is_(False), User.is_active.is_(True), User.is_banned.is_(False)
+        ).count(),
+        'hideFollowers': bool(other.hide_followers),
     })
 
     # Return the visible posts on this user's profile, respecting wall/privacy rules.

@@ -1426,6 +1426,21 @@ def native_post_detail(post_id):
     if not author or getattr(author, 'is_deleted', False):
         return _json_error('صاحب المنشور غير متاح.', 404)
     my_like = Like.query.filter_by(user_id=user.id, post_id=post.id).first()
+    comments = []
+    for row in (post.comments.filter_by(parent_id=None).order_by(Comment.created_at.asc()).limit(100).all()):
+        comment_author = row.author
+        if not comment_author or getattr(comment_author, 'is_deleted', False):
+            continue
+        comments.append({
+            'id': row.id, 'content': row.content,
+            'createdAt': row.created_at.isoformat() + 'Z' if row.created_at else '',
+            'parentId': row.parent_id, 'likeCount': row.likes.count(),
+            'liked': False,
+            'author': {'id': comment_author.id, 'username': comment_author.username,
+                       'name': comment_author.name or comment_author.username,
+                       'avatar': avatar_url(comment_author)},
+            'replies': [],
+        })
     return jsonify({
         'post': {
             'id': post.id, 'publicId': post.public_id, 'content': post.content or '',
@@ -1436,7 +1451,8 @@ def native_post_detail(post_id):
                        'isEarlyMember': bool(author.is_early_member)},
             'likeCount': post.likes.count(), 'commentCount': post.comments.count(),
             'liked': my_like is not None, 'imageUrl': post_image_url(post),
-        }
+        },
+        'comments': comments,
     })
 
 

@@ -1412,6 +1412,34 @@ def native_create_post():
     return jsonify({'message': 'تم نشر المنشور.', 'postId': post.id}), 201
 
 
+@mobile_api_bp.route('/posts/<int:post_id>', methods=['GET'])
+@mobile_api_required
+def native_post_detail(post_id):
+    from app.models import Post, Like
+    from app.services.privacy import can_view_post
+    from app.utils.media_urls import avatar_url, post_image_url
+    post = Post.query.get_or_404(post_id)
+    user = g.mobile_user
+    if not can_view_post(user, post):
+        return _json_error('هذا المنشور غير متاح.', 403)
+    author = post.author
+    if not author or getattr(author, 'is_deleted', False):
+        return _json_error('صاحب المنشور غير متاح.', 404)
+    my_like = Like.query.filter_by(user_id=user.id, post_id=post.id).first()
+    return jsonify({
+        'post': {
+            'id': post.id, 'publicId': post.public_id, 'content': post.content or '',
+            'createdAt': post.created_at.isoformat() + 'Z' if post.created_at else '',
+            'author': {'id': author.id, 'username': author.username,
+                       'name': author.name or author.username, 'avatar': avatar_url(author),
+                       'isVerified': bool(author.is_verified), 'isFounder': bool(author.is_founder),
+                       'isEarlyMember': bool(author.is_early_member)},
+            'likeCount': post.likes.count(), 'commentCount': post.comments.count(),
+            'liked': my_like is not None, 'imageUrl': post_image_url(post),
+        }
+    })
+
+
 @mobile_api_bp.route('/posts/<int:post_id>/like', methods=['POST'])
 @mobile_api_required
 def native_toggle_like(post_id):

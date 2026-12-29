@@ -1412,6 +1412,50 @@ def native_create_post():
     return jsonify({'message': 'تم نشر المنشور.', 'postId': post.id}), 201
 
 
+@mobile_api_bp.route('/posts/<int:post_id>', methods=['GET'])
+@mobile_api_required
+def native_post_detail(post_id):
+    from app.models import Post, Like, Comment
+    from app.services.privacy import can_view_post
+    from app.utils.media_urls import avatar_url, post_image_url
+    post = Post.query.get_or_404(post_id)
+    user = g.mobile_user
+    if not can_view_post(user, post):
+        return _json_error('هذا المنشور غير متاح.', 403)
+    author = post.author
+    if not author or getattr(author, 'is_deleted', False):
+        return _json_error('صاحب المنشور غير متاح.', 404)
+    my_like = Like.query.filter_by(user_id=user.id, post_id=post.id).first()
+    comments = []
+    for row in (post.comments.filter_by(parent_id=None).order_by(Comment.created_at.asc()).limit(100).all()):
+        comment_author = row.author
+        if not comment_author or getattr(comment_author, 'is_deleted', False):
+            continue
+        comments.append({
+            'id': row.id, 'content': row.content,
+            'createdAt': row.created_at.isoformat() + 'Z' if row.created_at else '',
+            'parentId': row.parent_id, 'likeCount': row.likes.count(),
+            'liked': False,
+            'author': {'id': comment_author.id, 'username': comment_author.username,
+                       'name': comment_author.name or comment_author.username,
+                       'avatar': avatar_url(comment_author)},
+            'replies': [],
+        })
+    return jsonify({
+        'post': {
+            'id': post.id, 'publicId': post.public_id, 'content': post.content or '',
+            'createdAt': post.created_at.isoformat() + 'Z' if post.created_at else '',
+            'author': {'id': author.id, 'username': author.username,
+                       'name': author.name or author.username, 'avatar': avatar_url(author),
+                       'isVerified': bool(author.is_verified), 'isFounder': bool(author.is_founder),
+                       'isEarlyMember': bool(author.is_early_member)},
+            'likeCount': post.likes.count(), 'commentCount': post.comments.count(),
+            'liked': my_like is not None, 'imageUrl': post_image_url(post),
+        },
+        'comments': comments,
+    })
+
+
 @mobile_api_bp.route('/posts/<int:post_id>/like', methods=['POST'])
 @mobile_api_required
 def native_toggle_like(post_id):
@@ -1444,8 +1488,9 @@ def native_toggle_like(post_id):
 @mobile_api_bp.route('/posts/<int:post_id>/comments', methods=['GET', 'POST'])
 @mobile_api_required
 def native_post_comments(post_id):
-    from app.models import Post, Comment, Notification
+    from app.models import Post, Comment, CommentLike, Notification
     from app.services.privacy import can_view_post
+    from app.utils.media_urls import avatar_url
     post = Post.query.get_or_404(post_id)
     user = g.mobile_user
     if not can_view_post(user, post):
@@ -1455,20 +1500,89 @@ def native_post_comments(post_id):
         content = str(data.get('content', '')).strip()
         if not content or len(content) > 1000:
             return _json_error('اكتب تعليقًا لا يتجاوز 1000 حرف.', 400)
-        comment = Comment(content=content, author_id=user.id, post_id=post.id)
+        parent_id = data.get('parentId')
+        parent = None
+        if parent_id is not None:
+            try:
+                parent = Comment.query.filter_by(id=int(parent_id), post_id=post.id).first()
+            except (TypeError, ValueError):
+                parent = None
+            if parent is None:
+                return _json_error('التعليق المراد الرد عليه غير موجود.', 404)
+            if parent.parent_id is not None:
+                parent = Comment.query.filter_by(id=parent.parent_id, post_id=post.id).first()
+                if parent is None:
+                    return _json_error('سلسلة الرد غير صالحة.', 400)
+        comment = Comment(content=content, author_id=user.id, post_id=post.id,
+                          parent_id=parent.id if parent else None)
         db.session.add(comment)
-        if post.author_id != user.id:
-            db.session.add(Notification(user_id=post.author_id, actor_id=user.id, action='comment', post_id=post.id, comment=comment))
+        db.session.flush()
+        if parent:
+            if parent.author_id != user.id:
+                db.session.add(Notification(user_id=parent.author_id, actor_id=user.id,
+                                            action='reply', post_id=post.id, comment=comment))
+        elif post.author_id != user.id:
+            db.session.add(Notification(user_id=post.author_id, actor_id=user.id,
+                                        action='comment', post_id=post.id, comment=comment))
+        try:
+            from app.services.mentions import process_mentions
+            process_mentions(content, actor=user, post_id=post.id, comment_id=comment.id,
+                             reply_to_user_id=parent.author_id if parent else None)
+        except Exception:
+            current_app.logger.exception('Mobile comment mention processing failed')
         db.session.commit()
-    rows = Comment.query.filter_by(post_id=post.id, parent_id=None).order_by(Comment.created_at.asc()).limit(100).all()
+
+    def serialize_one(row):
+        author = row.author
+        if not author or getattr(author, 'is_deleted', False):
+            return None
+        return {
+            'id': row.id, 'content': row.content,
+            'createdAt': row.created_at.isoformat() + 'Z' if row.created_at else '',
+            'parentId': row.parent_id, 'likeCount': row.likes.count(),
+            'liked': CommentLike.query.filter_by(user_id=user.id, comment_id=row.id).first() is not None,
+            'canEdit': row.author_id == user.id,
+            'author': {'id': author.id, 'username': author.username,
+                       'name': author.name or author.username, 'avatar': avatar_url(author)},
+        }
+
+    rows = (Comment.query.filter_by(post_id=post.id, parent_id=None)
+            .order_by(Comment.created_at.asc()).limit(100).all())
     comments = []
     for row in rows:
-        author = User.query.get(row.author_id)
-        if author and not getattr(author, 'is_deleted', False):
-            from app.utils.media_urls import avatar_url
-            comments.append({'id': row.id, 'content': row.content, 'createdAt': row.created_at.isoformat() + 'Z',
-                'author': {'id': author.id, 'username': author.username, 'name': author.name or author.username, 'avatar': avatar_url(author)}})
+        item = serialize_one(row)
+        if item is None:
+            continue
+        replies = (Comment.query.filter_by(post_id=post.id, parent_id=row.id)
+                   .order_by(Comment.created_at.asc()).limit(50).all())
+        item['replies'] = [payload for reply in replies
+                           if (payload := serialize_one(reply)) is not None]
+        comments.append(item)
     return jsonify({'comments': comments, 'commentCount': post.comments.count()})
+
+
+@mobile_api_bp.route('/comments/<int:comment_id>/like', methods=['POST'])
+@mobile_api_required
+def native_toggle_comment_like(comment_id):
+    from app.models import Comment, CommentLike, Notification
+    from app.services.privacy import can_view_post
+    user = g.mobile_user
+    comment = Comment.query.get_or_404(comment_id)
+    if not can_view_post(user, comment.post):
+        return _json_error('هذا التعليق غير متاح.', 403)
+    existing = CommentLike.query.filter_by(user_id=user.id, comment_id=comment.id).first()
+    if existing:
+        db.session.delete(existing)
+        liked = False
+    else:
+        db.session.add(CommentLike(user_id=user.id, comment_id=comment.id))
+        liked = True
+        if comment.author_id != user.id:
+            db.session.add(Notification(user_id=comment.author_id, actor_id=user.id,
+                                        action='like_comment', post_id=comment.post_id,
+                                        comment=comment))
+    db.session.commit()
+    return jsonify({'liked': liked, 'likeCount': comment.likes.count()})
 
 
 @mobile_api_bp.route('/stories', methods=['GET', 'POST'])

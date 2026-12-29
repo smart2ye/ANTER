@@ -1415,7 +1415,7 @@ def native_create_post():
 @mobile_api_bp.route('/posts/<int:post_id>', methods=['GET'])
 @mobile_api_required
 def native_post_detail(post_id):
-    from app.models import Post, Like
+    from app.models import Post, Like, Comment
     from app.services.privacy import can_view_post
     from app.utils.media_urls import avatar_url, post_image_url
     post = Post.query.get_or_404(post_id)

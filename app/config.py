@@ -93,18 +93,18 @@ class Config:
     ALLOWED_AUDIO_EXTENSIONS = {'webm', 'ogg', 'mp3', 'wav', 'm4a', 'aac'}
     ALLOWED_CHAT_FILE_EXTENSIONS = {'pdf', 'txt', 'doc', 'docx', 'xls', 'xlsx', 'zip'}
     WEBRTC_STUN_URL = os.environ.get('WEBRTC_STUN_URL', 'stun:stun.l.google.com:19302')
-    # ANTER mobile app (WebView APK via GitHub Releases)
+    # ANTER native Android app (GitHub Releases)
     ANTER_APK_URL = os.environ.get(
         'ANTER_APK_URL',
-        'https://github.com/smart2ye/anter-webview-apk/releases/latest/download/ANTER_app.apk',
+        'https://github.com/smart2ye/anter-android-native/releases/download/v1.0.0-beta.2/app-release1913278854.apk',
     )
     ANTER_APK_SHA256 = os.environ.get(
         'ANTER_APK_SHA256',
-        '53a100e3e1eff793301abb33ef18a4183683a2370231bc2e9213ca44803a31a9',
+        '6e1d92e4d6223b7f04aa53ecc686f13e81a1532fa3820cb471c7add7c1cff31c',
     )
-    ANTER_APK_VERSION = os.environ.get('ANTER_APK_VERSION', '1.0.20')
-    ANTER_APK_SIZE = os.environ.get('ANTER_APK_SIZE', '0.92 MB')
-    ANTER_APK_DATE = os.environ.get('ANTER_APK_DATE', '5 نوفمبر 2026')
+    ANTER_APK_VERSION = os.environ.get('ANTER_APK_VERSION', '1.0.0-beta.2')
+    ANTER_APK_SIZE = os.environ.get('ANTER_APK_SIZE', '59.85 MB')
+    ANTER_APK_DATE = os.environ.get('ANTER_APK_DATE', '29 ديسمبر 2026')
     WEBRTC_TURN_URL = os.environ.get('WEBRTC_TURN_URL', '')
     WEBRTC_TURN_URLS = os.environ.get('WEBRTC_TURN_URLS', '')
     WEBRTC_TURN_USERNAME = os.environ.get('WEBRTC_TURN_USERNAME', '')

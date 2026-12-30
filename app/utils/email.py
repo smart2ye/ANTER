@@ -14,10 +14,60 @@ MAIL_FROM = os.environ.get("MAIL_FROM") or MAIL_USERNAME
 
 
 def send_email(to, subject, html_content):
-    """Send an HTML email via Gmail SMTP."""
+    """Send ANTER email through Brevo API, with legacy SMTP fallback."""
+    brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
+
+    if brevo_key:
+        sender_email = os.environ.get("BREVO_SENDER_EMAIL") or MAIL_FROM
+        sender_name = os.environ.get("BREVO_SENDER_NAME", "ANTER")
+
+        if not sender_email:
+            print("ERROR: BREVO_SENDER_EMAIL missing")
+            return False
+
+        try:
+            import requests
+
+            response = requests.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={
+                    "api-key": brevo_key,
+                    "accept": "application/json",
+                    "content-type": "application/json",
+                },
+                json={
+                    "sender": {
+                        "name": sender_name,
+                        "email": sender_email,
+                    },
+                    "to": [{"email": to}],
+                    "subject": str(subject),
+                    "htmlContent": html_content,
+                },
+                timeout=30,
+            )
+
+            if response.status_code not in (200, 201, 202):
+                print(
+                    f"ERROR: Brevo API returned HTTP "
+                    f"{response.status_code}: {response.text[:500]}"
+                )
+                return False
+
+            print(f"OK: Brevo email accepted for {to}")
+            return True
+
+        except Exception as e:
+            print(
+                f"ERROR: Brevo send failed: "
+                f"{type(e).__name__}: {e}"
+            )
+            return False
+
+    # Legacy SMTP fallback
     try:
         if not MAIL_USERNAME or not MAIL_PASSWORD:
-            print("ERROR: MAIL_USERNAME or MAIL_PASSWORD missing")
+            print("ERROR: SMTP credentials missing")
             return False
 
         msg = MIMEMultipart("alternative")
@@ -27,10 +77,11 @@ def send_email(to, subject, html_content):
         msg.attach(MIMEText(html_content, "html", "utf-8"))
 
         context = ssl.create_default_context()
+
         if MAIL_PORT == 465:
-            # Implicit SSL (SMTPS) - works reliably on Termux / OpenSSL 3
-            with smtplib.SMTP_SSL(MAIL_SERVER, MAIL_PORT, timeout=30, context=context) as server:
-                server.ehlo()
+            with smtplib.SMTP_SSL(
+                MAIL_SERVER, MAIL_PORT, timeout=30, context=context
+            ) as server:
                 server.login(MAIL_USERNAME, MAIL_PASSWORD)
                 server.sendmail(MAIL_FROM, [to], msg.as_string())
         else:
@@ -42,11 +93,11 @@ def send_email(to, subject, html_content):
                 server.login(MAIL_USERNAME, MAIL_PASSWORD)
                 server.sendmail(MAIL_FROM, [to], msg.as_string())
 
-        print(f"OK: email sent to {to}")
+        print(f"OK: SMTP email sent to {to}")
         return True
 
     except Exception as e:
-        print(f"ERROR: send_email failed: {type(e).__name__}: {e}")
+        print(f"ERROR: SMTP send failed: {type(e).__name__}: {e}")
         return False
 
 

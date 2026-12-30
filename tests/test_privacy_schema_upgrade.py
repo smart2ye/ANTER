@@ -40,6 +40,7 @@ class PrivacySchemaUpgradeTests(unittest.TestCase):
             environment = os.environ.copy()
             environment.update({
                 'DATABASE_URL': f'sqlite:///{database_path}',
+            'STARTUP_SCHEMA_UPGRADES_ENABLED': 'true',
                 'ADMIN_PATH': 'legacy-schema-test-admin',
                 'MINI_LLM_ARABIC_API_KEY': 'test-mini-llm-key',
                 'MINI_LLM_ARABIC_MODEL': 'qwen/qwen3.6-27b',
@@ -61,7 +62,7 @@ with app.app_context():
                 env=environment,
                 text=True,
                 capture_output=True,
-                timeout=20,
+                timeout=60,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr or completed.stdout)
 

@@ -281,12 +281,33 @@ def register_mobile():
         current_app.logger.exception('Referral code generation failed (non-fatal)')
     try:
         log_user_activity(user.id, 'registration')
-        contact = ' | '.join(([f'البريد: {email}'] if email else []) + ([f'الجوال: {full_phone}'] if full_phone else []))
-        db.session.add(Report(reporter_id=user.id, reason='verification:email', details=f'طلب تأكيد الحساب — {contact or "لا توجد وسيلة تواصل"}'))
-        db.session.commit()
     except Exception:
-        db.session.rollback()
-        current_app.logger.exception('Registration verification request failed')
+        current_app.logger.exception('Registration activity logging failed')
+
+    verification_result = 'failed'
+    try:
+        from app.services.email_verification import request_account_verification
+        verification_result = request_account_verification(
+            user,
+            source='mobile-registration',
+            force_send=True,
+        )
+    except Exception:
+        current_app.logger.exception(
+            'Registration email verification failed | user_id=%s',
+            user.id,
+        )
+
+    verification_messages = {
+        'sent': 'تم إنشاء الحساب وإرسال رابط تأكيد البريد الإلكتروني.',
+        'no_email': 'تم إنشاء الحساب. أضف بريدًا إلكترونيًا حقيقيًا لتأكيده.',
+        'failed': 'تم إنشاء الحساب، لكن تعذر إرسال رسالة التأكيد. يمكنك إعادة المحاولة من الإعدادات.',
+        'verified': 'تم إنشاء الحساب والبريد الإلكتروني مؤكّد بالفعل.',
+    }
+    verification_message = verification_messages.get(
+        verification_result,
+        verification_messages['failed'],
+    )
     try:
         send_welcome_email(user)
     except Exception:
@@ -297,7 +318,7 @@ def register_mobile():
         'accessToken': raw_token, 'tokenType': 'Bearer',
         'expiresAt': token.expires_at.isoformat() + 'Z',
         'user': _user_payload(user),
-        'message': 'تم إنشاء الحساب. قد تحتاج إلى إكمال تأكيد الحساب مع إدارة ANTER.',
+        'message': verification_message,
     }), 201
 
 
@@ -753,23 +774,27 @@ def update_settings():
 @mobile_api_bp.route('/settings/email/verify/request', methods=['POST'])
 @mobile_api_required
 def request_mobile_email_verification():
+    from app.services.email_verification import request_account_verification
+
     user = g.mobile_user
-    if user.email_verified:
+    result = request_account_verification(user, source='mobile')
+
+    if result == 'verified':
         return jsonify({'success': True, 'message': 'البريد الإلكتروني مؤكّد بالفعل.'})
-    existing = Report.query.filter_by(reporter_id=user.id, reason='verification:email', status='pending').first()
-    if existing is None:
-        contact = []
-        if user.email and not user.email.endswith('@phone-only.anter.local'):
-            contact.append(f'البريد: {user.email}')
-        if user.phone:
-            contact.append(f'الجوال: {user.phone}')
-        db.session.add(Report(
-            reporter_id=user.id,
-            reason='verification:email',
-            details='طلب تأكيد الحساب من تطبيق الهاتف — ' + (' | '.join(contact) or 'لا توجد وسيلة تواصل مسجلة'),
-        ))
-        db.session.commit()
-    return jsonify({'success': True, 'message': 'تم تسجيل طلب تأكيد الحساب لدى إدارة ANTER.'})
+
+    if result == 'cooldown':
+        return _json_error('انتظر 60 ثانية قبل طلب إرسال رابط جديد.', 429)
+
+    if result == 'no_email':
+        return _json_error('أضف بريدًا إلكترونيًا حقيقيًا إلى حسابك أولاً.', 400)
+
+    if result == 'failed':
+        return _json_error('تعذر إرسال رسالة التأكيد حاليًا. حاول لاحقًا.', 502)
+
+    return jsonify({
+        'success': True,
+        'message': 'تم إرسال رابط تأكيد البريد الإلكتروني. تحقق من صندوق الوارد.',
+    })
 
 
 @mobile_api_bp.route('/blocked-users', methods=['GET'])

@@ -176,29 +176,15 @@ def register():
         login_user(user, remember=True)
         session['play_welcome_chime'] = True
 
-        # طلب تأكيد البريد تلقائياً عند التسجيل، حتى للأرقام بلا بريد حقيقي.
-        # الأدمن سيولّد الرابط ويرسله للمستخدم عبر الوسيلة المتاحة (بريد، واتساب، ...).
+        # إنشاء طلب التأكيد وإرسال الرسالة تلقائياً إن كان البريد حقيقياً.
         try:
-            existing = Report.query.filter_by(
-                reporter_id=user.id,
-                reason='verification:email',
-                status='pending',
-            ).first()
-            if not existing:
-                contact_parts = []
-                if email and not email.endswith('@phone-only.anter.local'):
-                    contact_parts.append(f'البريد: {email}')
-                if phone:
-                    contact_parts.append(f'الجوال: {user.phone}')
-                contact_info = ' | '.join(contact_parts) or 'لا توجد وسيلة تواصل مسجّلة'
-                db.session.add(Report(
-                    reporter_id=user.id,
-                    reason='verification:email',
-                    details=f'طلب تأكيد الحساب — {contact_info}',
-                ))
-                db.session.commit()
+            from app.services.email_verification import request_account_verification
+            request_account_verification(user, source='web-registration', force_send=True)
         except Exception:
-            db.session.rollback()
+            current_app.logger.exception(
+                'Registration email verification failed | user_id=%s',
+                user.id,
+            )
 
         # البريد خدمة إضافية ولا يجب أن يمنع إنشاء الحساب
         send_welcome_email(user)
@@ -327,29 +313,70 @@ def accounts_clear():
 def reset_password_request():
     if current_user.is_authenticated:
         return redirect(url_for('main.index'))
+
     form = ResetPasswordRequestForm()
+
     if form.validate_on_submit():
-        user = User.query.filter_by(email=form.email.data).first()
-        if user:
-            from app.models import Report
-            existing = Report.query.filter_by(
-                reporter_id=user.id,
-                reason='password-reset-request',
-                status='pending',
-            ).first()
-            if not existing:
-                req = Report(
+        from app.models import Report
+        from app.services.password_reset import generate_token
+
+        email = (form.email.data or '').strip().lower()
+        user = User.query.filter_by(email=email).first()
+
+        if user and not getattr(user, 'is_deleted', False):
+            # إرسال رابط الاستعادة مباشرة عبر Brevo.
+            if user.email and not user.email.endswith('@phone-only.anter.local'):
+                try:
+                    token = generate_token(user)
+                    sent = send_reset_email(user, token)
+
+                    if sent:
+                        current_app.logger.info(
+                            "PASSWORD RESET EMAIL ACCEPTED | user_id=%s",
+                            user.id,
+                        )
+                    else:
+                        current_app.logger.error(
+                            "PASSWORD RESET EMAIL FAILED | user_id=%s",
+                            user.id,
+                        )
+                except Exception:
+                    current_app.logger.exception(
+                        "PASSWORD RESET EMAIL ERROR | user_id=%s",
+                        user.id,
+                    )
+
+            # الإبقاء على سجل طلب الاستعادة في لوحة الإدارة.
+            try:
+                existing = Report.query.filter_by(
                     reporter_id=user.id,
                     reason='password-reset-request',
-                    details=f'طلب إعادة تعيين كلمة السر للبريد: {user.email}',
+                    status='pending',
+                ).first()
+
+                if not existing:
+                    db.session.add(Report(
+                        reporter_id=user.id,
+                        reason='password-reset-request',
+                        details='طلب إعادة تعيين كلمة السر عبر البريد الإلكتروني.',
+                    ))
+                    db.session.commit()
+            except Exception:
+                db.session.rollback()
+                current_app.logger.exception(
+                    "PASSWORD RESET REQUEST LOG FAILED | user_id=%s",
+                    user.id,
                 )
-                db.session.add(req)
-                db.session.commit()
-        
-        # دائماً نظهر نفس الرسالة الأمنية بغض النظر عن وجود الحساب لمنع تخمين الإيميلات
-        flash('✅ إذا كان البريد الإلكتروني مسجلاً لدينا، فقد تم إرسال تعليمات استعادة كلمة المرور إليه.', 'success')
+
+        # رسالة موحدة لمنع كشف الحسابات المسجلة.
+        flash(
+            '✅ إذا كان البريد الإلكتروني مسجلاً لدينا، فقد تم إرسال تعليمات استعادة كلمة المرور إليه.',
+            'success',
+        )
         return redirect(url_for('auth.login'))
+
     return render_template('auth/reset_password_request.html', form=form)
+
 
 @auth_bp.route('/reset_password/<token>', methods=['GET', 'POST'])
 def reset_password(token):

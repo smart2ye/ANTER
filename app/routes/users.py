@@ -279,36 +279,19 @@ def edit_profile():
 @login_required
 def send_email_verification_request():
     """إرسال رابط تأكيد البريد الإلكتروني للمستخدم الحالي."""
-    email = (current_user.email or '').strip().lower()
+    from app.services.email_verification import request_account_verification
 
-    if not email or email.endswith('@phone-only.anter.local'):
-        flash('أضف بريدًا إلكترونيًا حقيقيًا أولاً حتى تتمكن من تأكيده.', 'warning')
-        return redirect(url_for('users.settings'))
+    result = request_account_verification(current_user, source='web')
 
-    if current_user.email_verified:
-        flash('تم تأكيد بريدك الإلكتروني بالفعل.', 'info')
-        return redirect(url_for('users.settings'))
-
-    # فحص وجود طلب معلق بالفعل
-    existing = Report.query.filter_by(
-        reporter_id=current_user.id,
-        reason='verification:email',
-        status='pending',
-    ).first()
-    if existing:
-        flash('لديك طلب تأكيد بريد قيد المراجعة. سيصلك الرابط قريبًا.', 'info')
-        return redirect(url_for('users.settings'))
-
-    # إنشاء طلب للمسؤول بدلاً من الإرسال التلقائي
-    report = Report(
-        reporter_id=current_user.id,
-        reason='verification:email',
-        details=f'طلب تأكيد البريد الإلكتروني: {email}',
-    )
-    db.session.add(report)
-    db.session.commit()
-
-    flash('تم إرسال طلب تأكيد البريد إلى الإدارة. سيصلك الرابط قريبًا.', 'success')
+    messages = {
+        'verified': ('تم تأكيد بريدك الإلكتروني بالفعل.', 'info'),
+        'cooldown': ('انتظر 60 ثانية قبل طلب إرسال رابط جديد.', 'warning'),
+        'no_email': ('أضف بريدًا إلكترونيًا حقيقيًا أولاً.', 'warning'),
+        'sent': ('تم إرسال رابط تأكيد البريد الإلكتروني. تحقق من صندوق الوارد والبريد غير المرغوب فيه.', 'success'),
+        'failed': ('تعذر إرسال رسالة التأكيد حاليًا. حاول لاحقًا.', 'danger'),
+    }
+    message, category = messages[result]
+    flash(message, category)
     return redirect(url_for('users.settings'))
 
 

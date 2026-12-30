@@ -41,6 +41,16 @@ def create_app(test_config=None):
     if test_config:
         app.config.update(test_config)
 
+    # منع تمرير خيارات PostgreSQL إلى SQLite في بيئة الاختبار.
+    database_uri = str(app.config.get("SQLALCHEMY_DATABASE_URI", ""))
+    if database_uri.startswith("sqlite"):
+        app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+            "connect_args": {
+                "check_same_thread": False,
+                "timeout": 30,
+            },
+        }
+
     db.init_app(app)
     login_manager.init_app(app)
     csrf.init_app(app)

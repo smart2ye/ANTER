@@ -420,6 +420,41 @@ def generate_email_verification_link(user_id):
     return jsonify({'success': True, 'link': link, 'email': user.email})
 
 
+@admin_bp.route('/users/send-verify-email/<int:user_id>', methods=['POST'])
+@login_required
+@admin_required
+def send_verification_email_to_user(user_id):
+    """إرسال بريد تأكيد الحساب إلى المستخدم بالقالب الرسمي (تجاوز الأدمن)."""
+    from app.utils.email import send_email_verification
+    from app.routes.users import create_email_verification_token
+
+    user = User.query.get_or_404(user_id)
+    if not user.email or user.email.endswith('@phone-only.anter.local'):
+        return jsonify({'success': False, 'message': 'لا يوجد بريد إلكتروني صالح لهذا المستخدم.'})
+    if getattr(user, 'email_verified', False):
+        return jsonify({'success': False, 'message': 'البريد الإلكتروني مؤكد بالفعل.'})
+
+    try:
+        token = create_email_verification_token(user)
+        ok = send_email_verification(user, token)
+    except Exception:
+        current_app.logger.exception(
+            'ADMIN SEND VERIFY EMAIL ERROR | user_id=%s', user.id
+        )
+        return jsonify({'success': False, 'message': 'تعذر إرسال البريد. حاول لاحقاً.'})
+
+    if ok:
+        current_app.logger.info(
+            'ADMIN SEND VERIFY EMAIL | user_id=%s | status=accepted', user.id
+        )
+        return jsonify({'success': True, 'message': 'تم إرسال رابط تأكيد البريد إلى ' + user.email})
+
+    current_app.logger.warning(
+        'ADMIN SEND VERIFY EMAIL | user_id=%s | status=failed', user.id
+    )
+    return jsonify({'success': False, 'message': 'Brevo رفض الطلب. راجع السجلات.'})
+
+
 @admin_bp.route('/users/password-reset-link/<int:user_id>', methods=['POST'])
 @login_required
 @admin_required

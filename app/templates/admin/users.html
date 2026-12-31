@@ -225,6 +225,14 @@
                                 </button>
                             </li>
                             <li>
+                                <button class="dropdown-item send-verify-email"
+                                        data-url="{{ url_for('admin.send_verification_email_to_user', user_id=user.id) }}"
+                                        data-email="{{ user.email or '' }}"
+                                        {% if user.email_verified or not user.email or user.email.endswith('@phone-only.anter.local') %}disabled{% endif %}>
+                                    <i class="fas fa-paper-plane text-success"></i> إرسال تأكيد البريد
+                                </button>
+                            </li>
+                            <li>
                                 <button class="dropdown-item gen-phone-verify"
                                         data-url="{{ url_for('admin.generate_phone_verification_link', user_id=user.id) }}"
                                         data-name="{{ user.username }}"
@@ -462,6 +470,22 @@
     handleLinkButton('gen-verify-link');
     handleLinkButton('gen-reset-link');
     handleLinkButton('gen-phone-verify');
+
+    document.querySelectorAll('.send-verify-email').forEach(btn => {
+        btn.addEventListener('click', function() {
+            if (this.disabled) return;
+            const url = this.dataset.url;
+            const email = this.dataset.email;
+            if (!confirm('إرسال رابط تأكيد البريد إلى ' + email + '؟')) return;
+            fetch(url, {
+                method: 'POST',
+                headers: { 'X-CSRFToken': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '' }
+            })
+            .then(res => res.json())
+            .then(data => alert(data.message || (data.success ? 'تم الإرسال' : 'فشل الإرسال')))
+            .catch(err => alert('خطأ في الاتصال: ' + err));
+        });
+    });
 
     document.querySelectorAll('.send-email').forEach(btn => {
         btn.addEventListener('click', function() {

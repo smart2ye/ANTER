@@ -7,6 +7,7 @@ from datetime import datetime
 from flask import Blueprint, Response, current_app, g, jsonify, request
 from sqlalchemy import and_, or_
 from werkzeug.utils import secure_filename
+from app.utils.helpers import allowed_audio_file, verify_audio_magic
 
 from app.extensions import csrf, db
 from app.models import CallLog, CallSignal, Follow, Message, MobileAccessToken, MutedConversation, Report, TypingState, User, UserBlock
@@ -75,6 +76,13 @@ def _is_muted(user, other):
     ).first() is not None
 
 
+AUDIO_MIME_BY_EXTENSION = {
+    'webm': 'audio/webm', 'ogg': 'audio/ogg',
+    'mp3': 'audio/mpeg', 'wav': 'audio/wav',
+    'm4a': 'audio/mp4', 'aac': 'audio/aac',
+}
+
+
 def _message_payload(message):
     parent = message.parent
     return {
@@ -97,6 +105,10 @@ def _message_payload(message):
             'kind': message.attachment_kind or 'file',
             'downloadPath': f'/messages/{message.id}/attachment',
         } if message.attachment_data else None,
+        'audio': {
+            'mimeType': message.audio_mime or 'application/octet-stream',
+            'downloadPath': f'/messages/{message.id}/audio',
+        } if message.audio_data else None,
     }
 
 
@@ -149,6 +161,21 @@ def _update_mobile_call_log(caller, receiver, call_id, signal_type, payload):
         call_log.ended_at = now
         if call_log.answered_at:
             call_log.duration_seconds = max(0, int((now - call_log.answered_at).total_seconds()))
+
+
+def _expire_mobile_stale_ringing_calls():
+    cutoff = datetime.utcnow() - timedelta(seconds=30)
+    stale = CallLog.query.filter(
+        CallLog.status == 'ringing',
+        CallLog.started_at < cutoff,
+    ).all()
+    if not stale:
+        return
+    now = datetime.utcnow()
+    for call_log in stale:
+        call_log.status = 'missed'
+        call_log.ended_at = now
+    db.session.commit()
 
 
 def _target_from_username(username):
@@ -1042,13 +1069,6 @@ def send_message(username):
     if not _is_mutual_follow(user, other):
         return _json_error('يتطلب إرسال الرسالة متابعة متبادلة بين الحسابين.', 403)
     is_multipart = request.mimetype == 'multipart/form-data'
-    # DEBUG: نطبع ما يستقبله الخادم
-    current_app.logger.info(
-        'SEND_DEBUG: mimetype=%s, raw=%r, is_multipart=%s',
-        request.mimetype,
-        request.get_data(as_text=True)[:500],
-        is_multipart,
-    )
     data = request.form if is_multipart else (request.get_json(silent=True) or {})
     content = data.get('content', '')
     if not isinstance(content, str):
@@ -1070,25 +1090,44 @@ def send_message(username):
         if parent is None:
             return _json_error('لا يمكنك الرد على رسالة خارج هذه المحادثة.', 403)
     attachment_data = attachment_mime = attachment_name = attachment_kind = None
-    if is_multipart and request.files.get('attachment'):
-        attachment_data, attachment_mime, attachment_name, attachment_kind = _prepare_mobile_attachment(request.files.get('attachment'))
+    audio_data = audio_mime = None
+    uploaded_audio = request.files.get('audio') if is_multipart else None
+    uploaded_attachment = request.files.get('attachment') if is_multipart else None
+    has_audio = bool(uploaded_audio and uploaded_audio.filename)
+    has_attachment = bool(uploaded_attachment and uploaded_attachment.filename)
+    if has_audio and has_attachment:
+        return _json_error('أرسل رسالة صوتية أو مرفقًا واحدًا في كل مرة.', 400)
+    if has_audio:
+        if not allowed_audio_file(uploaded_audio.filename):
+            return _json_error('صيغة الرسالة الصوتية غير مدعومة.', 400)
+        if not verify_audio_magic(uploaded_audio.stream):
+            return _json_error('ملف الصوت غير صالح.', 400)
+        audio_data = uploaded_audio.read(current_app.config['MAX_AUDIO_MESSAGE_BYTES'] + 1)
+        if not audio_data or len(audio_data) > current_app.config['MAX_AUDIO_MESSAGE_BYTES']:
+            return _json_error('يجب ألا تتجاوز الرسالة الصوتية 10 ميجابايت.', 413)
+        extension = uploaded_audio.filename.rsplit('.', 1)[1].lower()
+        audio_mime = AUDIO_MIME_BY_EXTENSION.get(extension, 'application/octet-stream')
+    if has_attachment:
+        attachment_data, attachment_mime, attachment_name, attachment_kind = _prepare_mobile_attachment(uploaded_attachment)
         if not attachment_data:
             return _json_error('نوع المرفق غير مدعوم أو حجمه أكبر من 8 ميجابايت.', 400)
-    if not content and not attachment_data:
-        return _json_error('اكتب رسالة أو اختر مرفقاً.', 400)
+    if not content and not attachment_data and not audio_data:
+        return _json_error('اكتب رسالة أو اختر مرفقاً أو سجّل رسالة صوتية.', 400)
     message = Message(
         sender_id=user.id,
         receiver_id=other.id,
-        content=content or f'مرفق: {attachment_name}',
+        content=content or (f'مرفق: {attachment_name}' if attachment_data else ('رسالة صوتية' if audio_data else '')),
         parent_id=parent_id,
         attachment_data=attachment_data,
         attachment_mime=attachment_mime,
         attachment_name=attachment_name,
         attachment_kind=attachment_kind,
+        audio_data=audio_data,
+        audio_mime=audio_mime,
     )
     db.session.add(message)
     db.session.commit()
-    assistant_message = _create_assistant_reply(user, other, message) if is_anter_assistant(other) and not attachment_data else None
+    assistant_message = _create_assistant_reply(user, other, message) if is_anter_assistant(other) and not attachment_data and not audio_data else None
     payload = {'message': _message_payload(message)}
     if assistant_message is not None:
         payload['assistantMessage'] = _message_payload(assistant_message)
@@ -1111,6 +1150,26 @@ def download_message_attachment(message_id):
             'Content-Length': str(len(message.attachment_data)),
             'Content-Disposition': f"attachment; filename*=UTF-8''{filename}",
             'Cache-Control': 'private, max-age=300',
+        },
+    )
+
+
+@mobile_api_bp.route('/messages/<int:message_id>/audio', methods=['GET'])
+@mobile_api_required
+def download_message_audio(message_id):
+    message = Message.query.get(message_id)
+    if message is None or not message.audio_data:
+        return _json_error('الرسالة الصوتية غير موجودة.', 404)
+    if g.mobile_user.id not in {message.sender_id, message.receiver_id}:
+        return _json_error('غير مصرح لك بالوصول إلى هذه الرسالة الصوتية.', 403)
+    return Response(
+        message.audio_data,
+        mimetype=message.audio_mime or 'application/octet-stream',
+        headers={
+            'Content-Length': str(len(message.audio_data)),
+            'Content-Disposition': f'inline; filename="voice-message-{message.id}"',
+            'Cache-Control': 'private, max-age=300',
+            'Accept-Ranges': 'bytes',
         },
     )
 
@@ -1153,19 +1212,68 @@ def send_mobile_call_signal(username):
     data = request.get_json(silent=True) or {}
     call_id = str(data.get('callId', '')).strip()
     signal_type = str(data.get('type', '')).strip().lower()
-    payload = data.get('payload') if isinstance(data.get('payload'), dict) else {}
-    if not call_id or len(call_id) > 64 or signal_type not in {'invite', 'answer', 'decline', 'hangup'}:
+    payload = data.get('payload', {})
+    if not isinstance(payload, dict):
+        return _json_error('محتوى إشارة المكالمة غير صالح.', 400)
+    if not call_id or len(call_id) > 64 or signal_type not in {'invite', 'answer', 'candidate', 'decline', 'hangup'}:
         return _json_error('بيانات المكالمة غير صالحة.', 400)
+    try:
+        payload_json = json.dumps(payload, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return _json_error('محتوى الإشارة غير صالح.', 400)
+    if len(payload_json) > 65535:
+        return _json_error('محتوى الإشارة كبير جدًا.', 413)
+    expiry = datetime.utcnow() - timedelta(hours=1)
+    CallSignal.query.filter(CallSignal.created_at < expiry).delete(synchronize_session=False)
     _update_mobile_call_log(caller, receiver, call_id, signal_type, payload)
     db.session.add(CallSignal(
         call_id=call_id,
         signal_type=signal_type,
-        payload=json.dumps(payload, ensure_ascii=False),
+        payload=payload_json,
         sender_id=caller.id,
         receiver_id=receiver.id,
     ))
     db.session.commit()
     return jsonify({'success': True, 'callId': call_id, 'type': signal_type})
+
+
+@mobile_api_bp.route('/calls/<string:username>/signals', methods=['GET'])
+@mobile_api_required
+def poll_mobile_call_signals(username):
+    receiver = g.mobile_user
+    sender = _target_from_username(username)
+    if sender is None:
+        return _json_error('المستخدم غير موجود.', 404)
+    if not _is_mutual_follow(receiver, sender):
+        return _json_error('يتطلب استقبال إشارات المكالمة متابعة متبادلة بين الحسابين.', 403)
+    _expire_mobile_stale_ringing_calls()
+    signals = CallSignal.query.filter_by(
+        sender_id=sender.id,
+        receiver_id=receiver.id,
+        delivered_at=None,
+    ).order_by(CallSignal.created_at.asc()).limit(50).all()
+    result = []
+    now = datetime.utcnow()
+    for signal in signals:
+        try:
+            payload = json.loads(signal.payload or '{}')
+        except (TypeError, ValueError):
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        result.append({
+            'id': signal.id,
+            'callId': signal.call_id,
+            'type': signal.signal_type,
+            'payload': payload,
+            'senderId': signal.sender_id,
+            'receiverId': signal.receiver_id,
+            'createdAt': signal.created_at.isoformat(),
+        })
+        signal.delivered_at = now
+    if signals:
+        db.session.commit()
+    return jsonify({'signals': result})
 
 
 @mobile_api_bp.route('/messages/<int:message_id>', methods=['DELETE'])

@@ -362,6 +362,14 @@ def toggle_early_member(user_id):
         action=action,
     ))
     db.session.commit()
+    if user.is_early_member:
+        try:
+            from app.utils.email import send_early_member_email
+            send_early_member_email(user)
+        except Exception:
+            current_app.logger.exception(
+                "early_member email failed | user_id=%s", user.id
+            )
     return jsonify({'success': True, 'is_early_member': user.is_early_member})
 
 

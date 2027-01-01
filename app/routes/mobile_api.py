@@ -404,6 +404,36 @@ def logout():
     return jsonify({'success': True})
 
 
+@mobile_api_bp.route('/push/fcm/register', methods=['POST'])
+@mobile_api_required
+def register_fcm_device():
+    from app.services.firebase_messaging import register_fcm_token
+    data = request.get_json(silent=True) or {}
+    token = str(data.get('token') or '').strip()
+    if not token or len(token) > 4096:
+        return _json_error('رمز الإشعار غير صالح.', 400)
+    if not register_fcm_token(
+        g.mobile_user,
+        token,
+        platform=data.get('platform', 'android'),
+        device_name=data.get('deviceName', 'ANTER Android'),
+    ):
+        return _json_error('بيانات الجهاز غير صالحة.', 400)
+    return jsonify({'success': True})
+
+
+@mobile_api_bp.route('/push/fcm/unregister', methods=['POST'])
+@mobile_api_required
+def unregister_fcm_device():
+    from app.services.firebase_messaging import unregister_fcm_token
+    data = request.get_json(silent=True) or {}
+    token = str(data.get('token') or '').strip()
+    if not token or len(token) > 4096:
+        return _json_error('رمز الإشعار غير صالح.', 400)
+    unregister_fcm_token(g.mobile_user, token)
+    return jsonify({'success': True})
+
+
 @mobile_api_bp.route('/me', methods=['GET'])
 @mobile_api_required
 def me():

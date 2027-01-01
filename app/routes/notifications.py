@@ -218,8 +218,15 @@ def delete_notification(notification_id):
 def send_push_notification(user_id, title, body, icon='/static/icons/anter-icon-512.png'):
     """إرسال إشعار push لمستخدم معين"""
     from app.models import PushSubscription
+    from app.services.firebase_messaging import send_fcm_notification
     from pywebpush import webpush, WebPushException
     import os
+
+    # Deliver to native Android/iOS devices independently of browser Web Push.
+    try:
+        send_fcm_notification(user_id, title, body)
+    except Exception:
+        current_app.logger.exception('FCM notification dispatch failed')
 
     subscriptions = PushSubscription.query.filter_by(user_id=user_id).all()
     if not subscriptions:

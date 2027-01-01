@@ -41,3 +41,5 @@ from .listing_comment import ListingComment
 from .seller_rating import SellerRating, seller_rating_stats
 from .site_setting import SiteSetting
 from .announcement import Announcement
+
+from .fcm_device_token import FCMDeviceToken
